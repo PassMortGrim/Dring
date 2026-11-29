@@ -22,7 +22,9 @@ src/
 │   ├── stores.ts            # Stores persistants (thème, mode, relais)
 │   ├── qr.ts                # Bundle public ↔ payload QR (dring:v1:…)
 │   ├── transport/
-│   │   └── relay.ts         # Transport WebSocket relais (0x10-0x12)
+│   │   ├── relay.ts         # Transport WebSocket relais (0x10-0x12)
+│   │   ├── noise.ts         # Canal Noise XX piloté par l'hôte (bindings WASM)
+│   │   └── webrtc.ts        # Transport P2P WebRTC (DataChannel direct)
 │   ├── bridge/
 │   │   ├── types.ts         # Contrat du pont UI ↔ moteur
 │   │   ├── wasm.ts          # Pont réel vers le moteur WASM (E2EE réel)
@@ -75,6 +77,25 @@ relais, puis échangez des messages : chiffrement réel, transit réel.
 - Vérification supplémentaire recommandée : comparer les clés hors bande
   (safety number), comme le recommande la conception.
 
+## P2P WebRTC (connexion directe)
+
+Deux clients peuvent aussi se connecter **directement** : la signalisation
+SDP/ICE transite par le serveur d'appels (`/ws/call/:peerID`), jamais le
+contenu. Le canal est protégé par DTLS (natif WebRTC) et, si le moteur WASM
+est compilé, par un **canal Noise XX mutuellement authentifié** (liaison
+Ed25519 <-> clé Noise, anti man-in-the-middle) établi au-dessus du
+DataChannel avant tout échange d'enveloppes.
+
+1. Dans les deux clients : même base de signalisation (ex. `ws://127.0.0.1:3000`).
+2. Chacun saisit l'identifiant P2P de l'autre (affiché dans le panneau P2P).
+3. Le rôle d'offre est déterminé par comparaison des identifiants : aucune
+   collision d'offres SDP.
+4. Puis échangez des messages : enveloppes E2EE envoyées directement.
+
+Par défaut, le STUN public Google est utilisé pour traverser les NAT ;
+retirez-le pour un usage strictement local (LAN) si les métadonnées vous
+préoccupent.
+
 ## Développement
 
 ```bash
@@ -94,12 +115,13 @@ l'anonymat, servez-le en onion service Tor (voir `deploy/tor/`).
 
 ## Limites actuelles (honnêtes)
 
-- Le transport WebRTC P2P, BLE et LoRa restent à brancher ; le client
-  passe aujourd'hui par le relais WebSocket (store-and-forward).
+- BLE et LoRa restent à brancher ; le client passe aujourd'hui par le
+  relais WebSocket (store-and-forward) ou le P2P WebRTC.
 - Le mode démonstration n'utilise **aucun** chiffrement : il sert uniquement
   à l'interface.
-- Le canal Noise XX n'est pas encore exposé côté WASM : sur WebSocket, la
-  confidentialité du transport repose sur TLS (`wss://`) ; le chiffrement
-  de bout en bout reste garanti par le Double Ratchet.
+- Sur le relais WebSocket, la confidentialité du transport repose sur TLS
+  (`wss://`) ; le handshake Noise XX est exposé côté WASM et utilisé sur le
+  canal P2P, pas encore devant le relais. Le chiffrement de bout en bout
+  reste garanti par le Double Ratchet dans tous les cas.
 - Le scan QR nécessite un navigateur avec `BarcodeDetector` ; sinon, copier/
   coller le bundle.
