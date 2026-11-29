@@ -113,6 +113,63 @@ impl<R: LoraRadio> LoraSession<R> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Adaptateur natif : radio/passerelle TCP (meshtasticd sur 4403, passerelle
+// Dring COBS, ou tout serveur de trames en flux d'octets). Le cadrage est
+// identique au flux série : trames COBS délimitées par 0x00.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+/// Radio TCP : trames COBS complètes dans les deux sens.
+pub struct TcpRadio {
+    stream: TcpStream,
+    rx: Vec<u8>,
+}
+
+impl TcpRadio {
+    /// Connexion bloquante à la passerelle ; le flux passe en non bloquant
+    /// (recv() n'attend pas, send() boucle avec micro-sommeil).
+    pub fn connect(addr: &str) -> Result<Self, LoraError> {
+        let stream = TcpStream::connect(addr).map_err(|e| LoraError::Radio(e.to_string()))?;
+        stream.set_nonblocking(true).map_err(|e| LoraError::Radio(e.to_string()))?;
+        Ok(Self { stream, rx: Vec::new() })
+    }
+}
+
+impl LoraRadio for TcpRadio {
+    fn send(&mut self, frame: &[u8]) -> Result<(), LoraError> {
+        let mut sent = 0;
+        while sent < frame.len() {
+            match self.stream.write(&frame[sent..]) {
+                Ok(0) => return Err(LoraError::Radio("flux fermé".to_string())),
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => return Err(LoraError::Radio(e.to_string())),
+            }
+        }
+        Ok(())
+    }
+
+    fn recv(&mut self) -> Option<Vec<u8>> {
+        let mut buf = [0u8; 4096];
+        match self.stream.read(&mut buf) {
+            Ok(0) => return None, // flux fermé
+            Ok(n) => self.rx.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => return None,
+        }
+        // Une trame complète = jusqu'au délimiteur (exclu : cobs_decode
+        // consomme la trame sans son 0x00 final).
+        let pos = self.rx.iter().position(|&b| b == DELIMITER)?;
+        let frame: Vec<u8> = self.rx.drain(..=pos).collect();
+        Some(frame[..frame.len() - 1].to_vec())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +223,55 @@ mod tests {
         // Tranches livrées dans le désordre (pile) : le réassemblage tient.
         bob.radio.incoming = alice.radio.outgoing.clone();
         assert_eq!(bob.poll(), Some(payload));
+    }
+}
+
+#[cfg(test)]
+mod tcp_radio_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn tcp_radio_round_trip() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let mut radio = TcpRadio::connect(&addr.to_string()).expect("connect");
+        let mut peer = listener.incoming().next().expect("peer").expect("accept");
+        peer.set_nonblocking(true).expect("nonblocking");
+
+        // Client -> passerelle.
+        radio.send(&cobs_encode(b"ping-lora")).expect("send");
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut received: Vec<u8> = Vec::new();
+        while std::time::Instant::now() < deadline {
+            let mut buf = [0u8; 1024];
+            match peer.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => received.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("lecture serveur : {e}"),
+            }
+            if received.contains(&DELIMITER) {
+                break;
+            }
+        }
+        assert!(received.contains(&DELIMITER), "trame incomplète");
+        let end = received.iter().position(|&b| b == DELIMITER).expect("délimiteur");
+        assert_eq!(cobs_decode(&received[..end]).unwrap(), b"ping-lora");
+
+        // Passerelle -> client.
+        peer.write_all(&cobs_encode(b"pong")).expect("write");
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut decoded = None;
+        while std::time::Instant::now() < deadline {
+            if let Some(frame) = radio.recv() {
+                decoded = Some(cobs_decode(&frame).expect("decode"));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(decoded, Some(b"pong".to_vec()));
     }
 }
