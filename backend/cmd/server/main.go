@@ -25,6 +25,8 @@ import (
 	"github.com/PassMortGrim/Dring/backend/internal/message"
 	"github.com/PassMortGrim/Dring/backend/internal/moderation"
 	"github.com/PassMortGrim/Dring/backend/internal/purge"
+"encoding/hex"
+
 	"github.com/PassMortGrim/Dring/backend/internal/relay"
 	"github.com/PassMortGrim/Dring/backend/pkg/logger"
 )
@@ -84,7 +86,16 @@ func main() {
 	call.Register(app, log)
 	// Relais store-and-forward (protocole 0x10-0x12 du core Rust) :
 	// enveloppes chiffrées de bout en bout, sealed sender, purge RGPD.
-	relay.Register(app, log, relayStore)
+	// Clé statique Noise du relais (épinglage client) : DRING_RELAY_NOISE_SECRET.
+	var relayNoise []byte
+	if cfg.RelayNoiseSecret != "" {
+		if secret, err := hex.DecodeString(cfg.RelayNoiseSecret); err == nil && len(secret) == 32 {
+			relayNoise = secret
+		} else {
+			log.Warn("DRING_RELAY_NOISE_SECRET invalide : clé éphémère utilisée")
+		}
+	}
+	relay.Register(app, log, relayStore, relayNoise)
 
 	// Purge RGPD : enveloppes expirées, métadonnées d'appels à J+7.
 	purge.Start(pool, log, time.Hour)
