@@ -153,13 +153,37 @@ impl Default for DringEngine {
 
 impl DringEngine {
     pub fn new() -> Self {
-        let identity = keys::IdentityKeyPair::generate();
+        Self::from_parts(keys::IdentityKeyPair::generate(), keys::DhKeyPair::generate())
+    }
+
+    /// Reconstruit un moteur depuis des clés persistées (client web :
+    /// IndexedDB ; natif : coffre/SQLCipher). Les clés privées ne quittent
+    /// jamais l'appareil : elles sont exportées uniquement vers le stockage
+    /// local du client.
+    pub fn from_keys(identity_secret: [u8; 32], dh_secret: [u8; 32]) -> Self {
+        Self::from_parts(
+            keys::IdentityKeyPair::from_secret(identity_secret),
+            keys::DhKeyPair::from_secret(dh_secret),
+        )
+    }
+
+    /// Clé privée d'identité Ed25519 : à persister côté client uniquement.
+    pub fn identity_secret_bytes(&self) -> [u8; 32] {
+        self.identity.secret_bytes()
+    }
+
+    /// Clé privée X25519 statique : à persister côté client uniquement.
+    pub fn dh_secret_bytes(&self) -> [u8; 32] {
+        self.dh_static.secret_bytes()
+    }
+
+    fn from_parts(identity: keys::IdentityKeyPair, dh_static: keys::DhKeyPair) -> Self {
         // Graine d'identifiants dérivée de l'identité : évite les collisions
         // entre moteurs en test. TODO production : UUID v4 aléatoires.
         let next_id = u64::from_be_bytes(identity.public_bytes()[..8].try_into().expect("8 bytes"));
         Self {
             identity,
-            dh_static: keys::DhKeyPair::generate(),
+            dh_static,
             contacts: HashMap::new(),
             sessions: HashMap::new(),
             outbox: Outbox::default(),

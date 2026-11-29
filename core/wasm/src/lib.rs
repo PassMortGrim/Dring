@@ -93,6 +93,38 @@ pub fn engine_identity(handle: u32) -> Result<String, JsError> {
     with_engine(handle, |e| Ok(hex(&e.identity())))
 }
 
+/// Restaure un moteur depuis des clés persistées (IndexedDB côté client) ;
+/// renvoie le même JSON que engine_create.
+#[wasm_bindgen]
+pub fn engine_restore(identity_secret: String, dh_secret: String) -> Result<String, JsError> {
+    let identity_secret = unhex32(&identity_secret)?;
+    let dh_secret = unhex32(&dh_secret)?;
+    let engine = DringEngine::from_keys(identity_secret, dh_secret);
+    let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
+    let bundle = engine.bundle();
+    ENGINES.lock().expect("moteurs").insert(handle, engine);
+    Ok(json!({
+        "handle": handle,
+        "identity": hex(&bundle.identity),
+        "dhStatic": hex(&bundle.dh_static),
+        "signature": hex(&bundle.signature),
+    })
+    .to_string())
+}
+
+/// Clé privée d'identité Ed25519 (hex) : à persister côté client uniquement,
+/// jamais transmise au serveur.
+#[wasm_bindgen]
+pub fn engine_identity_secret(handle: u32) -> Result<String, JsError> {
+    with_engine(handle, |e| Ok(hex(&e.identity_secret_bytes())))
+}
+
+/// Clé privée X25519 statique (hex) : à persister côté client uniquement.
+#[wasm_bindgen]
+pub fn engine_dh_secret(handle: u32) -> Result<String, JsError> {
+    with_engine(handle, |e| Ok(hex(&e.dh_secret_bytes())))
+}
+
 /// Ajoute un contact après vérification de son bundle signé.
 #[wasm_bindgen]
 pub fn engine_add_contact(
