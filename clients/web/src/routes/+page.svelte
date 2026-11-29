@@ -2,11 +2,12 @@
   import { onDestroy, onMount } from 'svelte';
   import QRCode from 'qrcode';
   import { THEMES, THEME_LABELS, type Mode } from '$lib/themes';
-  import { applyMode, mode, relayUrl, theme } from '$lib/stores';
+  import { applyMode, mode, peerId, relayUrl, remotePeerId, signalBase, theme } from '$lib/stores';
   import { createDemoBridge } from '$lib/bridge/demo';
   import { createWasmBridge } from '$lib/bridge/wasm';
   import type { DringBridge, EngineHandle, PendingMessage } from '$lib/bridge/types';
   import { RelayClient, envelopeIdFromHex, type RelayStatus } from '$lib/transport/relay';
+  import { P2PClient, type P2pStatus } from '$lib/transport/webrtc';
   import { bundleToPayload, parseBundlePayload } from '$lib/qr';
 
   let bridge: DringBridge | null = null;
@@ -31,6 +32,12 @@
   let relay: RelayClient | null = null;
   let relayStatus: RelayStatus = 'disconnected';
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  // Transport P2P WebRTC (DataChannel direct, Noise par-dessus).
+  let p2p: P2PClient | null = null;
+  let p2pStatus: P2pStatus = 'disconnected';
+  let p2pTimer: ReturnType<typeof setInterval> | null = null;
+  let p2pNoise = false;
 
   // Scan de QR (API BarcodeDetector, Chrome/Edge/Android).
   let scanning = false;
@@ -58,6 +65,7 @@
       contacts.push({ id: bridge.botIdentity(engine), label: 'Assistant (démo)' });
     }
     activeContact = contacts[0]?.id ?? '';
+    if (!$peerId) peerId.set(crypto.randomUUID());
     refresh();
     applyMode($mode);
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -72,7 +80,9 @@
   onDestroy(() => {
     stopScan();
     stopPolling();
+    stopP2pPolling();
     relay?.disconnect();
+    p2p?.disconnect();
   });
 
   function setMode(m: Mode) {
@@ -151,7 +161,7 @@
     }
   }
 
-  // ---- Transport relais : vraie messagerie distante ------------------------
+  // ---- Transport relais : messagerie distante via le serveur ---------------
 
   const relayLabels: Record<RelayStatus, string> = {
     disconnected: 'Déconnecté',
@@ -208,16 +218,76 @@
     relayStatus = 'disconnected';
   }
 
+  // ---- Transport P2P WebRTC : connexion directe entre navigateurs ----------
+
+  const p2pLabels: Record<P2pStatus, string> = {
+    disconnected: 'Déconnecté',
+    connecting: 'Connexion…',
+    connected: 'P2P connecté',
+    error: 'P2P en échec'
+  };
+
+  function stopP2pPolling() {
+    if (p2pTimer) clearInterval(p2pTimer);
+    p2pTimer = null;
+  }
+
+  /** Pousser les envois dûs sur le DataChannel (livraison directe). */
+  async function syncP2p() {
+    if (!bridge || !engine || !p2p || !p2p.canSend) return;
+    p2pNoise = p2p.noiseActive;
+    for (const hex of bridge.due(engine)) {
+      if (p2p.sendEnvelope(hex)) {
+        bridge.markSent(engine, envelopeIdFromHex(hex));
+      }
+    }
+    refresh();
+  }
+
+  async function connectP2p() {
+    if (!bridge || !engine || bridge.kind !== 'wasm') return;
+    stopP2pPolling();
+    p2p?.disconnect();
+    p2p = new P2PClient();
+    p2p.onStatus = (s) => {
+      p2pStatus = s;
+      p2pNoise = p2p ? p2p.noiseActive : false;
+    };
+    p2p.onEnvelope = (hex) => {
+      if (!bridge || !engine) return;
+      try {
+        bridge.receive(engine, hex);
+        refresh();
+      } catch {
+        // enveloppe invalide ou pas pour nous : ignorée
+      }
+    };
+    try {
+      await p2p.connect($signalBase.trim(), $peerId, $remotePeerId.trim());
+      p2pTimer = setInterval(syncP2p, 5000);
+    } catch (e) {
+      contactError = 'P2P impossible : ' + (e as Error).message;
+    }
+  }
+
+  function disconnectP2p() {
+    stopP2pPolling();
+    p2p?.disconnect();
+    p2pStatus = 'disconnected';
+    p2pNoise = false;
+  }
+
   function send() {
     if (!bridge || !engine || !draft.trim() || !activeContact) return;
     try {
       bridge.send(engine, activeContact, draft.trim());
       draft = '';
       refresh();
-      // Réponses asynchrones (démo) et poussée immédiate vers le relais.
+      // Réponses asynchrones (démo) et poussée immédiate sur les transports.
       setTimeout(refresh, 800);
       setTimeout(refresh, 2000);
       void syncRelay();
+      void syncP2p();
     } catch (e) {
       contactError = 'Envoi impossible : ' + (e as Error).message;
     }
@@ -295,14 +365,41 @@
           <span class="badge" class:wasm={relayStatus === 'connected'}>{relayLabels[relayStatus]}</span>
         </div>
         <p class="muted-note">
-          Le relais ne peut rien lire : messages chiffrés de bout en bout
-          (Double Ratchet) et expéditeur scellé. Utilisez wss:// en production.
+          Store-and-forward : le relais range vos enveloppes chiffrées et les
+          remet au destinataire. Il ne peut rien lire (Double Ratchet, sealed
+          sender). wss:// en production.
         </p>
       {:else}
         <p class="muted-note">
-          Compilez le moteur (wasm-pack) pour activer le relais et la vraie
-          messagerie distante.
+          Compilez le moteur (wasm-pack) pour activer le relais, le P2P et la
+          vraie messagerie distante.
         </p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>P2P (WebRTC)</h2>
+      {#if bridge?.kind === 'wasm'}
+        <input bind:value={$signalBase} placeholder="ws://serveur-signalisation:3000" />
+        <input bind:value={$remotePeerId} placeholder="Identifiant du pair distant" />
+        <code class="identity">Mon ID P2P : {$peerId}</code>
+        <div class="relay-row">
+          {#if p2pStatus === 'connected'}
+            <button on:click={disconnectP2p}>Déconnecter</button>
+          {:else}
+            <button on:click={connectP2p}>Connecter</button>
+          {/if}
+          <span class="badge" class:wasm={p2pStatus === 'connected'}>
+            {p2pLabels[p2pStatus]}{p2pNoise ? ' · Noise' : ''}
+          </span>
+        </div>
+        <p class="muted-note">
+          Connexion directe entre navigateurs : la signalisation SDP passe par
+          le serveur d'appels, le contenu ne transite jamais par lui. Canal
+          DTLS + Noise (liaison Ed25519) + Double Ratchet.
+        </p>
+      {:else}
+        <p class="muted-note">Requiert le moteur WASM compilé.</p>
       {/if}
     </section>
 
@@ -337,7 +434,7 @@
           placeholder={relayStatus === 'connected'
             ? 'Message chiffré, envoyé via le relais…'
             : bridge?.kind === 'wasm'
-              ? 'Message chiffré (relais déconnecté : envoi différé)…'
+              ? 'Message chiffré (aucun transport connecté : envoi différé)…'
               : 'Message de démonstration…'}
         />
         <button type="submit">Envoyer</button>
