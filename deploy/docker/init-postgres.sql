@@ -48,6 +48,20 @@ CREATE TABLE IF NOT EXISTS envelopes (
 CREATE INDEX IF NOT EXISTS idx_envelopes_pending
     ON envelopes (recipient_device_id) WHERE delivered = FALSE;
 
+-- Boîtes aux lettres du relais 0x10-0x12 (backend/internal/relay).
+-- Enveloppes opaques E2EE ; destinataire/identifiant applicatif seulement ;
+-- purge RGPD à l'expiration (purge périodique du relais et du job purge).
+CREATE TABLE IF NOT EXISTS relay_envelopes (
+    recipient   BYTEA   NOT NULL,
+    id          BIGINT  NOT NULL,
+    sender      BYTEA   NOT NULL,
+    ciphertext  BYTEA   NOT NULL,
+    created_at  BIGINT  NOT NULL,
+    expires_at  BIGINT  NOT NULL,
+    PRIMARY KEY (recipient, id)
+);
+CREATE INDEX IF NOT EXISTS idx_relay_envelopes_expires ON relay_envelopes (expires_at);
+
 -- Signalements anti-arnaque (identité vérifiée).
 CREATE TABLE IF NOT EXISTS reports (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
