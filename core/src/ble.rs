@@ -3,16 +3,21 @@
 //! Chaque enveloppe chiffrée est découpée en écritures/notifications GATT
 //! de `mtu - 3` octets (3 octets d'en-tête ATT), avec un en-tête de
 //! réassemblage (id 4o, total u16, index u16), sans hypothèse d'ordre ni de
-//! fiabilité (caractéristiques du BLE). La pile OS (btleplug : BlueZ,
-//! CoreBluetooth, WinRT) est un TODO plateforme : cette couche est
-//! indépendante du média et testable hors matériel. Le flux transporté
-//! reste une enveloppe E2EE opaque.
+//! fiabilité (caractéristiques du BLE). Le MTU est négocié à la connexion
+//! (valeur publiée par l'appareil sur une caractéristique dédiée, repli
+//! conservateur sans elle, cf. [negotiated_mtu]). Le flux transporté reste
+//! une enveloppe E2EE opaque.
 
 use std::collections::HashMap;
 
 pub const BLE_HEADER_LEN: usize = 8;
 /// MTU ATT par défaut (20 octets hérités) ; négociable jusqu'à 517.
 pub const BLE_MTU_DEFAULT: usize = 20;
+/// MTU ATT maximal (BLE 5.1+ : 517 octets).
+pub const BLE_MTU_MAX: usize = 517;
+/// Repli conservateur quand la négociation n'aboutit pas (piles qui ne
+/// montent pas au-delà de 185 malgré la négociation).
+pub const BLE_MTU_CONSERVATIVE: usize = 185;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BleError {
@@ -26,6 +31,16 @@ pub enum BleError {
     Adapter(String),
     #[error("périphérique Dring introuvable")]
     NotFound,
+}
+
+/// Négociation du MTU ATT : la valeur annoncée par le périphérique
+/// (caractéristique dédiée, lecture GATT) est bornée [20, 517] ; sans
+/// annonce (caractéristique absente, valeur illisible), repli conservateur.
+pub fn negotiated_mtu(advertised: Option<usize>, fallback: usize) -> usize {
+    match advertised {
+        Some(mtu) if mtu >= BLE_MTU_DEFAULT => mtu.min(BLE_MTU_MAX),
+        _ => fallback,
+    }
 }
 
 /// Lien GATT : une caractéristique en écriture, une en notification.
@@ -140,6 +155,15 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    #[test]
+    fn mtu_negotiation_bounds() {
+        assert_eq!(negotiated_mtu(Some(247), BLE_MTU_CONSERVATIVE), 247);
+        assert_eq!(negotiated_mtu(Some(600), BLE_MTU_CONSERVATIVE), BLE_MTU_MAX);
+        assert_eq!(negotiated_mtu(None, BLE_MTU_CONSERVATIVE), BLE_MTU_CONSERVATIVE);
+        assert_eq!(negotiated_mtu(Some(10), BLE_MTU_CONSERVATIVE), BLE_MTU_CONSERVATIVE);
+        assert_eq!(negotiated_mtu(Some(BLE_MTU_DEFAULT), BLE_MTU_CONSERVATIVE), BLE_MTU_DEFAULT);
+    }
+
     struct TestLink {
         mtu: usize,
         incoming: Rc<RefCell<Vec<Vec<u8>>>>,
@@ -187,7 +211,7 @@ mod tests {
 }
 
 // Adaptateur natif BLE : btleplug (BlueZ, CoreBluetooth, WinRT).
-// Jamais compilé pour la cible WASM (le client web passe par Web Bluetooth,
-// TODO, ou par les transports hôte).
+// Jamais compilé pour la cible WASM (le client web passe par Web
+// Bluetooth, cf. clients/web/src/lib/transport/ble.ts).
 #[cfg(all(not(target_arch = "wasm32"), feature = "ble"))]
 pub mod native;

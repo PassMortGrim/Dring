@@ -31,11 +31,12 @@ pub mod transport;
 #[cfg(feature = "noise")]
 pub mod noise_session;
 
-// Transports radio sans Internet : BLE GATT (couche protocole, MTU/MTU-3)
-// et passerelle LoRa (COBS + fragmentation mesh). Sans dépendance OS :
-// les piles natives (btleplug, protobuf Meshtastic) restent des TODO
-// plateforme.
+// Transports radio sans Internet : BLE GATT (couche protocole, MTU négocié,
+// adaptateur natif btleplug sous feature "ble"), passerelle LoRa (COBS +
+// fragmentation mesh) et passerelle Meshtastic (protobuf ToRadio/FromRadio
+// encodé à la main, module meshtastic).
 pub mod ble;
+pub mod meshtastic;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "net"))]
 pub mod lora;

@@ -6,7 +6,8 @@
 //! découpées par le MTU (cf. super) — aucune clé ne transite.
 //!
 //! Découverte : recherche des périphériques dont le nom annonce "Dring".
-//! MTU fixe conservateur ; TODO : négociation GATT (peripheral.mtu()).
+//! MTU négocié à la connexion : lecture du MTU ATT préféré publié par
+//! l'appareil (caractéristique DRING_MTU), repli conservateur sans elle.
 //! À tester sur matériel réel : la CI ne valide que la compilation.
 
 use std::time::Duration;
@@ -23,13 +24,15 @@ pub const DRING_SERVICE: Uuid = Uuid::from_u128(0x8e6b_0001_2a3d_4c5e_8f60_1a2b_
 pub const DRING_WRITE: Uuid = Uuid::from_u128(0x8e6b_0002_2a3d_4c5e_8f60_1a2b_3c4d_5e6f);
 /// Caractéristique de notification (appareil -> hôte).
 pub const DRING_NOTIFY: Uuid = Uuid::from_u128(0x8e6b_0003_2a3d_4c5e_8f60_1a2b_3c4d_5e6f);
+/// Caractéristique de négociation MTU (appareil -> hôte, u16 little-endian).
+pub const DRING_MTU: Uuid = Uuid::from_u128(0x8e6b_0004_2a3d_4c5e_8f60_1a2b_3c4d_5e6f);
 
 /// Préfixe de nom annoncé par les appareils Dring.
 pub const DRING_NAME_PREFIX: &str = "Dring";
 
-/// MTU conservateur : 185 octets utiles (ATT MTU 188), évités les piles qui
-/// ne montent pas au-delà de 185 malgré la négociation.
-pub const CONSERVATIVE_MTU: usize = 185;
+/// Repli conservateur quand l'appareil ne publie pas son MTU
+/// (cf. super::BLE_MTU_CONSERVATIVE).
+pub const CONSERVATIVE_MTU: usize = super::BLE_MTU_CONSERVATIVE;
 
 /// Lien BLE natif, adapté au trait protocolaire [BleLink].
 pub struct BleCentralLink {
@@ -37,6 +40,7 @@ pub struct BleCentralLink {
     peripheral: Peripheral,
     write_char: Characteristic,
     notify_char: Characteristic,
+    negotiated: usize,
     notifications: UnboundedReceiver<NotificationValue>,
 }
 
@@ -48,14 +52,24 @@ impl BleCentralLink {
             .enable_all()
             .build()
             .map_err(|e| BleError::Adapter(e.to_string()))?;
-        let (peripheral, write_char, notify_char, notifications) =
+        let (peripheral, write_char, notify_char, advertised_mtu, notifications) =
             runtime.block_on(Self::discover(timeout))?;
-        Ok(Self { runtime, peripheral, write_char, notify_char, notifications })
+        let negotiated = super::negotiated_mtu(advertised_mtu, CONSERVATIVE_MTU);
+        Ok(Self { runtime, peripheral, write_char, notify_char, negotiated, notifications })
     }
 
     async fn discover(
         timeout: Duration,
-    ) -> Result<(Peripheral, Characteristic, Characteristic, UnboundedReceiver<NotificationValue>), BleError> {
+    ) -> Result<
+        (
+            Peripheral,
+            Characteristic,
+            Characteristic,
+            Option<usize>,
+            UnboundedReceiver<NotificationValue>,
+        ),
+        BleError,
+    > {
         let manager = btleplug::platform::Manager::new()
             .await
             .map_err(|e| BleError::Adapter(e.to_string()))?;
@@ -93,6 +107,18 @@ impl BleCentralLink {
                     let write_char = characteristics.iter().find(|c| c.uuid == DRING_WRITE).cloned();
                     let notify_char = characteristics.iter().find(|c| c.uuid == DRING_NOTIFY).cloned();
                     if let (Some(write_char), Some(notify_char)) = (write_char, notify_char) {
+                        // MTU ATT préféré publié par l'appareil (optionnel) :
+                        // erreur de lecture -> repli conservateur.
+                        let mtu_char = characteristics.iter().find(|c| c.uuid == DRING_MTU);
+                        let advertised_mtu = match mtu_char {
+                            Some(c) => match peripheral.read_characteristic(c).await {
+                                Ok(data) if data.len() >= 2 => {
+                                    Some(u16::from_le_bytes([data[0], data[1]]) as usize)
+                                }
+                                _ => None,
+                            },
+                            None => None,
+                        };
                         peripheral
                             .subscribe(&notify_char)
                             .await
@@ -101,7 +127,7 @@ impl BleCentralLink {
                             .notifications()
                             .await
                             .map_err(|e| BleError::Adapter(e.to_string()))?;
-                        return Ok((peripheral, write_char, notify_char, notifications));
+                        return Ok((peripheral, write_char, notify_char, advertised_mtu, notifications));
                     }
                     let _ = peripheral.disconnect().await;
                 }
@@ -118,7 +144,7 @@ impl BleCentralLink {
 
 impl BleLink for BleCentralLink {
     fn mtu(&self) -> usize {
-        CONSERVATIVE_MTU
+        self.negotiated
     }
 
     fn send(&mut self, chunk: &[u8]) -> Result<(), BleError> {

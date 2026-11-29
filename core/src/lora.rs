@@ -1,10 +1,12 @@
 //! Passerelle radio LoRa (Meshtastic) : cadrage COBS du flux d'octets vers
 //! la radio + réutilisation de la fragmentation mesh (tranches de 200 o).
 //!
-//! Les passerelles Meshtastic officielles parlent protobuf (ToRadio/
-//! FromRadio) sur série/BLE/TCP : l'intégration protobuf native reste un
-//! TODO. Ce cadrage COBS générique convient aux radios en flux d'octets
-//! (firmwares Dring, futurs codecs) et reste testable hors matériel.
+//! Deux modes de passerelle :
+//! - passerelles en flux d'octets (firmwares Dring, radios simples) :
+//!   cadrage COBS de ce module ;
+//! - passerelles Meshtastic officielles (meshtasticd, série/BLE/TCP) :
+//!   protobuf ToRadio/FromRadio, cf. crate::meshtastic (encodage manuel,
+//!   passerelle TCP à longueur préfixée).
 //! Le flux transporté reste une enveloppe E2EE opaque.
 
 use crate::transport::mesh;
