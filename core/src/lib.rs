@@ -30,3 +30,12 @@ pub mod transport;
 // (feature "noise"), l'hôte porte les octets du handshake.
 #[cfg(feature = "noise")]
 pub mod noise_session;
+
+// Transports radio sans Internet : BLE GATT (couche protocole, MTU/MTU-3)
+// et passerelle LoRa (COBS + fragmentation mesh). Sans dépendance OS :
+// les piles natives (btleplug, protobuf Meshtastic) restent des TODO
+// plateforme.
+pub mod ble;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "net"))]
+pub mod lora;
