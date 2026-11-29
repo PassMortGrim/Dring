@@ -1,0 +1,18 @@
+[package]
+name = "dring-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0"
+description = "Binding WASM du moteur Dring pour le client web"
+repository = "https://github.com/PassMortGrim/Dring"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dring-core = { path = "..", default-features = false }
+# js : entropie du navigateur pour getrandom (cible wasm32-unknown-unknown)
+getrandom = { version = "0.2", features = ["js"] }
+js-sys = "0.3"
+serde_json = "1"
+wasm-bindgen = "0.2"

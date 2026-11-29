@@ -2,10 +2,15 @@
 //!
 //! Le moteur centralise tout ce qui est critique pour la sécurité :
 //! identités (Ed25519), échange de clés (X25519), chiffrement de session
-//! (AES-256-GCM), hachage (SHA-256/HMAC/HKDF), Double Ratchet, la couche
-//! transport pluggable (TCP Noise, Tor, P2P local, mesh LoRa), la
+//! (AES-256-GCM), hachage (SHA-256/HMAC/HKDF), Double Ratchet, la
 //! synchronisation asynchrone (store-and-forward) et l'assemblage complet
-//! (DringEngine + protocole de relais).
+//! (`DringEngine` + protocole de relais).
+//!
+//! Deux profils de compilation :
+//! - natif (feature `net`) : couche transport complète (TCP Noise, Tor,
+//!   découverte LAN, mesh LoRa) et pont relais asynchrone (tokio) ;
+//! - WASM (`core/wasm`, client web) : chiffrement et moteur uniquement ;
+//!   les transports passent par la plateforme hôte (WebSocket, WebRTC).
 //!
 //! Règle absolue : aucune primitive cryptographique maison. Seules des
 //! bibliothèques éprouvées et auditées sont utilisées (RustCrypto, dalek,
@@ -13,6 +18,10 @@
 
 pub mod crypto;
 pub mod engine;
-pub mod relay;
 pub mod sync;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "net"))]
+pub mod relay;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "net"))]
 pub mod transport;
