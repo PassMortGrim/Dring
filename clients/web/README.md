@@ -110,6 +110,28 @@ Depuis cette version :
   contacts, historique (500 derniers messages). L'identité et les contacts
   survivent au rechargement.
 
+## Épinglage du relais (anti-MITM persistant)
+
+Le relais publie sa clé Noise statique sur `GET /ws/relay/pubkey` quand
+`DRING_RELAY_NOISE_SECRET` est défini (sinon clé éphémère par démarrage).
+Collez cette clé dans le panneau Relais : à chaque connexion, le client
+compare la clé présentée au handshake avec la clé épinglée ; toute
+substitution refuse la connexion. Sans épinglage, TLS reste la protection du
+transport et le Double Ratchet celui du contenu.
+
+## Synchro multi-appareils chiffrée
+
+Liez vos autres appareils dans le panneau « Mes appareils » (leur bundle,
+même mécanisme que les contacts). Chaque appareil lié :
+
+- reçoit une copie chiffrée de vos messages émis et reçus, ré-encryptée
+  par le Double Ratchet vers la clé de cet appareil ;
+- affiche ces copies dans le bon fil, du bon côté (copie JSON
+  `{thread, text, dir}` transportée dans le message chiffré).
+
+Les copies transitent par les mêmes transports (relais, P2P) que les
+messages normaux ; le serveur ne voit rien de lisible.
+
 ## Développement
 
 ```bash
@@ -139,5 +161,7 @@ l'anonymat, servez-le en onion service Tor (voir `deploy/tor/`).
   reste garanti par le Double Ratchet dans tous les cas.
 - Le scan QR nécessite un navigateur avec `BarcodeDetector` ; sinon, copier/
   coller le bundle.
-- L'historique est local au navigateur (500 messages) ; la synchronisation
-  multi-appareils passe par les relais, pas par un historique partagé.
+- L'historique est local au navigateur (500 messages) ; la synchro
+  multi-appareils recopie les messages en E2EE entre appareils (pas de
+  copie centralisée), avec possible doublon si plusieurs appareils
+  relaient le même message.
