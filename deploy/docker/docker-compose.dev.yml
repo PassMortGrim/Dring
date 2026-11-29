@@ -33,6 +33,28 @@ services:
     networks:
       - dring-network
 
+  # Backend Dring - API + relais store-and-forward (protocole 0x10-0x12)
+  backend:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.backend
+    container_name: dring-backend
+    restart: unless-stopped
+    environment:
+      DRING_ADDR: ":8080"
+      DRING_DATABASE_URL: "postgres://dring:dring_dev_password_change_in_prod@postgres:5432/dring?sslmode=disable"
+      DRING_RELAY_STORE: "postgres"
+      # Clé Noise de dev (dev UNIQUEMENT ; production : OpenBao).
+      # Permet l'épinglage de la clé du relais côté client.
+      DRING_RELAY_NOISE_SECRET: "0f4a1c2b3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - dring-network
+
   # Valkey 7 - cache et sessions (fork OSS de Redis, évite la licence SSPL)
   valkey:
     image: valkey/valkey:7-alpine
