@@ -25,6 +25,7 @@ import (
 	"github.com/PassMortGrim/Dring/backend/internal/message"
 	"github.com/PassMortGrim/Dring/backend/internal/moderation"
 	"github.com/PassMortGrim/Dring/backend/internal/purge"
+	"github.com/PassMortGrim/Dring/backend/internal/relay"
 	"github.com/PassMortGrim/Dring/backend/pkg/logger"
 )
 
@@ -73,6 +74,9 @@ func main() {
 	media.Register(app, pool, log, authMw)
 	moderation.Register(app, pool, log, authMw)
 	call.Register(app, log)
+	// Relais store-and-forward (protocole 0x10-0x12 du core Rust) :
+	// enveloppes chiffrées de bout en bout, sealed sender, purge RGPD.
+	relay.Register(app, log)
 
 	// Purge RGPD : enveloppes expirées, métadonnées d'appels à J+7.
 	purge.Start(pool, log, time.Hour)
