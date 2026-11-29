@@ -25,3 +25,8 @@ pub mod relay;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "net"))]
 pub mod transport;
+
+// Session Noise XX découplée du transport : compilable pour WASM
+// (feature "noise"), l'hôte porte les octets du handshake.
+#[cfg(feature = "noise")]
+pub mod noise_session;

@@ -8,8 +8,10 @@ repository = "https://github.com/PassMortGrim/Dring"
 
 [features]
 default = ["net"]
+# noise : session Noise XX découplée du transport (compilable pour WASM).
+noise = ["dep:snow"]
 # net : transports natifs (tokio/snow). Désactivé pour la cible WASM du client web.
-net = ["dep:tokio", "dep:snow"]
+net = ["dep:tokio", "dep:snow", "noise"]
 
 [dependencies]
 aes-gcm = "0.10"

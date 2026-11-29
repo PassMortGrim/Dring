@@ -18,6 +18,12 @@ impl IdentityKeyPair {
         Self { signing: SigningKey::generate(&mut OsRng) }
     }
 
+    /// Reconstruit une identité depuis sa clé privée (client web : clé
+    /// persistée côté navigateur, réimportée à chaque session).
+    pub fn from_secret(secret: [u8; 32]) -> Self {
+        Self { signing: SigningKey::from_bytes(&secret) }
+    }
+
     /// Clé publique (32 octets), seule donnée visible du serveur et des pairs.
     pub fn public_bytes(&self) -> [u8; 32] {
         self.signing.verifying_key().to_bytes()
@@ -49,6 +55,11 @@ pub struct DhKeyPair {
 impl DhKeyPair {
     pub fn generate() -> Self {
         Self { secret: StaticSecret::random_from_rng(OsRng) }
+    }
+
+    /// Reconstruit une paire depuis une clé privée brute (clé statique Noise).
+    pub fn from_secret(secret: [u8; 32]) -> Self {
+        Self { secret: StaticSecret::from(secret) }
     }
 
     pub fn public_bytes(&self) -> [u8; 32] {
