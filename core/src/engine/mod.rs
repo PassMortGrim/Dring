@@ -366,17 +366,13 @@ mod tests {
 
     #[test]
     fn rejects_unknown_sender() {
-        let (mut alice, mut bob) = linked_pair();
+        let mut alice = DringEngine::new();
         let mut eve = DringEngine::new();
-        let _ = eve; // Eve connaît le bundle d'Alice mais Alice ne la connaît pas.
-        let envelope = alice.send(&bob.identity(), b"salut", 1000).unwrap();
-        // Eve se fait passer pour Alice : identité inconnue chez Bob.
-        let mut forged = envelope.clone();
-        forged.recipient = bob.identity();
-        // Bob n'a jamais ajouté Alice comme contact dans ce scénario :
-        let mut isolated = DringEngine::new();
-        isolated.add_contact(eve.bundle()).unwrap();
-        assert!(matches!(isolated.receive(&forged, 1000), Err(EngineError::UnknownContact)));
+        // Alice connaît Eve, mais Eve ne connaît pas Alice : le contact doit
+        // être mutuel, la SessionRequest signée ne suffit pas à elle seule.
+        alice.add_contact(eve.bundle()).expect("valid bundle");
+        let envelope = alice.send(&eve.identity(), b"salut", 1000).unwrap();
+        assert!(matches!(eve.receive(&envelope, 1000), Err(EngineError::UnknownContact)));
     }
 
     #[test]
