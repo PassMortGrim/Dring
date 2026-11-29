@@ -52,6 +52,14 @@ func main() {
 		log.Warn("nats unavailable, running without broker queues", "err", err)
 	}
 
+	// Stockage des boîtes aux lettres du relais : PostgreSQL par défaut,
+	// mémoire (Forwarder Rust-like) si DRING_RELAY_STORE=memory.
+	relayStore, err := newRelayStore(ctx, pool, cfg, log)
+	if err != nil {
+		log.Error("relay store initialization failed", "err", err)
+		os.Exit(1)
+	}
+
 	app := fiber.New(fiber.Config{
 		AppName:      "Dring",
 		BodyLimit:    64 << 20, // fichiers chiffrés jusqu'à 50 Mo
@@ -76,7 +84,7 @@ func main() {
 	call.Register(app, log)
 	// Relais store-and-forward (protocole 0x10-0x12 du core Rust) :
 	// enveloppes chiffrées de bout en bout, sealed sender, purge RGPD.
-	relay.Register(app, log)
+	relay.Register(app, log, relayStore)
 
 	// Purge RGPD : enveloppes expirées, métadonnées d'appels à J+7.
 	purge.Start(pool, log, time.Hour)
@@ -92,4 +100,17 @@ func main() {
 	if err := app.Shutdown(); err != nil {
 		log.Warn("shutdown error", "err", err)
 	}
+}
+
+func newRelayStore(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, log *slog.Logger) (relay.Store, error) {
+	if cfg.RelayStore == "memory" {
+		log.Info("relay store: memory")
+		return relay.NewForwarder(relay.QuotaParDefaut), nil
+	}
+	store, err := relay.NewPostgresStore(ctx, pool, relay.QuotaParDefaut)
+	if err != nil {
+		return nil, err
+	}
+	log.Info("relay store: postgres")
+	return store, nil
 }
