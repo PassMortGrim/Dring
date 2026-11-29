@@ -5,16 +5,31 @@
   import { applyMode, mode, peerId, relayUrl, remotePeerId, signalBase, theme } from '$lib/stores';
   import { createDemoBridge } from '$lib/bridge/demo';
   import { createWasmBridge } from '$lib/bridge/wasm';
-  import type { DringBridge, EngineHandle, PendingMessage } from '$lib/bridge/types';
+  import type { DringBridge, EngineHandle, IdentityBundleJson, PendingMessage } from '$lib/bridge/types';
   import { RelayClient, envelopeIdFromHex, type RelayStatus } from '$lib/transport/relay';
   import { P2PClient, type P2pStatus } from '$lib/transport/webrtc';
   import { bundleToPayload, parseBundlePayload } from '$lib/qr';
+  import { kvGet, kvSet } from '$lib/storage';
+
+  /** Entrée d'historique : sender pour le côté de la bulle, peer pour le fil. */
+  interface HistoryEntry {
+    id: number;
+    sender: string;
+    peer: string;
+    text: string;
+  }
+
+  interface SavedContact {
+    label: string;
+    bundle: IdentityBundleJson;
+  }
+
+  const HISTORY_LIMIT = 500;
 
   let bridge: DringBridge | null = null;
   let engine: EngineHandle | null = null;
   let myIdentity = '';
   let bundleJson = '{}';
-  let messages: PendingMessage[] = [];
   let draft = '';
   let activeContact = '';
   let contactError = '';
@@ -22,7 +37,9 @@
   let contactDh = '';
   let contactSig = '';
   let pastePayload = '';
-  let contacts: { id: string; label: string }[] = [];
+  let contacts: SavedContact[] = [];
+  let history: HistoryEntry[] = [];
+  let restored = false;
 
   // QR de mon bundle public.
   let qrDataUrl = '';
@@ -46,10 +63,30 @@
   let scanTimer: ReturnType<typeof setInterval> | null = null;
   const scanSupported = typeof window !== 'undefined' && 'BarcodeDetector' in window;
 
+  /** Fil visible : messages du contact actif, dans l'ordre. */
+  $: thread = history
+    .filter((m) => m.peer === activeContact || m.sender === activeContact)
+    .sort((a, b) => a.id - b.id);
+
+  function mergePending() {
+    if (!bridge || !engine) return;
+    const known = new Set(history.map((m) => m.sender + ':' + m.id));
+    const fresh: HistoryEntry[] = [];
+    for (const m of bridge.pending(engine)) {
+      if (!known.has(m.sender + ':' + m.id)) {
+        fresh.push({ id: m.id, sender: m.sender, peer: m.sender, text: m.text });
+      }
+    }
+    if (fresh.length > 0) {
+      history = [...history, ...fresh].slice(-HISTORY_LIMIT);
+      void kvSet('history', history);
+    }
+  }
+
   function refresh() {
     if (!bridge || !engine) return;
-    messages = bridge.pending(engine);
     bundleJson = JSON.stringify(bridge.myBundle(engine));
+    mergePending();
   }
 
   function shortHex(hex: string): string {
@@ -59,13 +96,39 @@
   onMount(async () => {
     // Moteur WASM réel s'il est compilé, sinon interface de démonstration.
     bridge = (await createWasmBridge()) ?? createDemoBridge();
-    engine = bridge.createEngine();
-    myIdentity = bridge.myIdentity(engine);
-    if (bridge.kind === 'demo' && bridge.botIdentity) {
-      contacts.push({ id: bridge.botIdentity(engine), label: 'Assistant (démo)' });
+
+    // Restauration de l'identité persistée (IndexedDB) si disponible.
+    if (bridge.restoreEngine) {
+      const savedKeys = await kvGet<{ identitySecret: string; dhSecret: string }>('engine-keys');
+      if (savedKeys) engine = bridge.restoreEngine(savedKeys.identitySecret, savedKeys.dhSecret);
+      restored = engine !== null;
     }
-    activeContact = contacts[0]?.id ?? '';
+    if (!engine) engine = bridge.createEngine();
+    if (bridge.engineSecrets && engine) {
+      const secrets = bridge.engineSecrets(engine);
+      if (secrets) await kvSet('engine-keys', secrets);
+    }
+
+    myIdentity = bridge.myIdentity(engine);
+
+    // Contacts persistés.
+    const savedContacts = (await kvGet<SavedContact[]>('contacts')) ?? [];
+    for (const c of savedContacts) {
+      try {
+        bridge.addContact(engine, c.bundle.identity, c.bundle.dhStatic, c.bundle.signature);
+        contacts.push(c);
+      } catch {
+        // contact invalide : ignoré
+      }
+    }
+    if (bridge.kind === 'demo' && bridge.botIdentity && contacts.length === 0) {
+      contacts.push({ label: 'Assistant (démo)', bundle: { identity: bridge.botIdentity(engine), dhStatic: '', signature: '' } });
+    }
+
+    history = (await kvGet<HistoryEntry[]>('history')) ?? [];
+    activeContact = contacts[0]?.bundle.identity ?? '';
     if (!$peerId) peerId.set(crypto.randomUUID());
+
     refresh();
     applyMode($mode);
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -116,7 +179,12 @@
     const identity = contactIdentity.trim();
     try {
       bridge.addContact(engine, identity, contactDh.trim(), contactSig.trim());
-      contacts.push({ id: identity, label: shortHex(identity) });
+      const contact: SavedContact = {
+        label: shortHex(identity),
+        bundle: { identity, dhStatic: contactDh.trim(), signature: contactSig.trim() }
+      };
+      contacts = [...contacts, contact];
+      void kvSet('contacts', contacts);
       activeContact = identity;
       contactIdentity = contactDh = contactSig = pastePayload = '';
     } catch (e) {
@@ -279,10 +347,20 @@
 
   function send() {
     if (!bridge || !engine || !draft.trim() || !activeContact) return;
+    const text = draft.trim();
     try {
-      bridge.send(engine, activeContact, draft.trim());
+      const hex = bridge.send(engine, activeContact, text);
       draft = '';
-      refresh();
+      // Le message envoyé rejoint l'historique (le mailbox ne garde que
+      // les messages reçus) ; l'identifiant vient de l'enveloppe réelle.
+      let sentId = 0;
+      try {
+        sentId = envelopeIdFromHex(hex);
+      } catch {
+        sentId = history.length + 1; // mode démo
+      }
+      history = [...history, { id: sentId, sender: myIdentity, peer: activeContact, text }].slice(-HISTORY_LIMIT);
+      void kvSet('history', history);
       // Réponses asynchrones (démo) et poussée immédiate sur les transports.
       setTimeout(refresh, 800);
       setTimeout(refresh, 2000);
@@ -297,7 +375,11 @@
     if (navigator.clipboard) navigator.clipboard.writeText(bundlePayload);
   }
 
-  $: engineLabel = bridge?.kind === 'wasm' ? 'Moteur WASM (E2EE réel)' : 'Démonstration (WASM non compilé)';
+  $: engineLabel = restored
+    ? 'Moteur WASM (E2EE réel, identité restaurée)'
+    : bridge?.kind === 'wasm'
+      ? 'Moteur WASM (E2EE réel)'
+      : 'Démonstration (WASM non compilé)';
 </script>
 
 <div class="app">
@@ -319,11 +401,11 @@
     <section>
       <h2>Contacts</h2>
       <ul>
-        {#each contacts as contact (contact.id)}
+        {#each contacts as contact (contact.bundle.identity)}
           <li>
             <button
-              class:active={contact.id === activeContact}
-              on:click={() => { activeContact = contact.id; refresh(); }}
+              class:active={contact.bundle.identity === activeContact}
+              on:click={() => { activeContact = contact.bundle.identity; refresh(); }}
             >
               {contact.label}
             </button>
@@ -362,12 +444,15 @@
           {:else}
             <button on:click={connectRelay}>Connecter</button>
           {/if}
-          <span class="badge" class:wasm={relayStatus === 'connected'}>{relayLabels[relayStatus]}</span>
+          <span class="badge" class:wasm={relayStatus === 'connected'}>
+            {relayLabels[relayStatus]}{relay && relay.encrypted ? ' · Noise' : ''}
+          </span>
         </div>
         <p class="muted-note">
           Store-and-forward : le relais range vos enveloppes chiffrées et les
-          remet au destinataire. Il ne peut rien lire (Double Ratchet, sealed
-          sender). wss:// en production.
+          remet au destinataire. Canal Noise XX avec pseudonyme éphémère, puis
+          Double Ratchet : il ne peut rien lire ni vous identifier. wss:// en
+          production.
         </p>
       {:else}
         <p class="muted-note">
@@ -422,7 +507,7 @@
   <main class="chat panel">
     {#if activeContact}
       <div class="messages">
-        {#each messages as m (m.id)}
+        {#each thread as m (m.sender + ':' + m.id)}
           <div class="bubble" class:out={m.sender === myIdentity}>
             <p>{m.text}</p>
           </div>
