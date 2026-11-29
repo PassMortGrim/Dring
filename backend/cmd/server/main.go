@@ -1,0 +1,91 @@
+// Command server est le point d'entrée du backend Dring.
+//
+// Le serveur est auto-hébergeable et fédérable : il ne voit jamais le
+// contenu des messages, uniquement des enveloppes chiffrées opaques
+// (voir README et docs/conception.md).
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats.go"
+
+	"github.com/PassMortGrim/Dring/backend/internal/auth"
+	"github.com/PassMortGrim/Dring/backend/internal/call"
+	"github.com/PassMortGrim/Dring/backend/internal/config"
+	"github.com/PassMortGrim/Dring/backend/internal/media"
+	"github.com/PassMortGrim/Dring/backend/internal/message"
+	"github.com/PassMortGrim/Dring/backend/internal/moderation"
+	"github.com/PassMortGrim/Dring/backend/internal/purge"
+	"github.com/PassMortGrim/Dring/backend/pkg/logger"
+)
+
+func main() {
+	cfg := config.Load()
+	log := logger.New(cfg.LogLevel)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Error("database connection failed", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	// NATS est optionnel au démarrage : le serveur reste fonctionnel
+	// (boîtes aux lettres PostgreSQL) même sans broker.
+	if nc, err := nats.Connect(cfg.NatsURL, nats.Timeout(2*time.Second)); err == nil {
+		defer nc.Close()
+		log.Info("nats connected", "url", cfg.NatsURL)
+	} else {
+		log.Warn("nats unavailable, running without broker queues", "err", err)
+	}
+
+	app := fiber.New(fiber.Config{
+		AppName:      "Dring",
+		BodyLimit:    64 << 20, // fichiers chiffrés jusqu'à 50 Mo
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+	})
+	app.Use(recover.New())
+	app.Use(func(c *fiber.Ctx) error {
+		c.Set("X-Content-Type-Options", "nosniff")
+		c.Set("X-Frame-Options", "DENY")
+		c.Set("Referrer-Policy", "no-referrer")
+		c.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		return c.Next()
+	})
+
+	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
+
+	authMw := auth.Register(app, pool, cfg, log)
+	message.Register(app, pool, cfg, log, authMw)
+	media.Register(app, pool, log, authMw)
+	moderation.Register(app, pool, log, authMw)
+	call.Register(app, log)
+
+	// Purge RGPD : enveloppes expirées, métadonnées d'appels à J+7.
+	purge.Start(pool, log, time.Hour)
+
+	go func() {
+		if err := app.Listen(cfg.Addr); err != nil {
+			log.Error("http server stopped", "err", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Info("shutting down")
+	if err := app.Shutdown(); err != nil {
+		log.Warn("shutdown error", "err", err)
+	}
+}
