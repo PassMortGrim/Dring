@@ -1,17 +1,36 @@
 // Transport WebSocket du relais : une connexion, des messages binaires.
+//
+// Deux modes de connexion :
+//   - clair (historique) : messages du protocole 0x10-0x12 directs ;
+//   - Noise : premier message [0x20][msg1], puis trames de handshake nues,
+//     puis trames chiffrées dont la première charge déchiffrée est la
+//     liaison d'identité (pub Ed25519 || signature de la clé Noise statique
+//     du client, cf. core/src/noise_session.rs). Le relais vérifie la
+//     signature : un MITM est détecté, et l'identité présentée est un
+//     pseudonyme éphémère (le client en génère une par connexion, pour ne
+//     rien lier à son identité réelle : sealed sender préservé).
 package relay
 
 import (
+	"crypto/ed25519"
 	"log/slog"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/websocket/v2"
+
+	"github.com/PassMortGrim/Dring/backend/internal/noise"
 )
 
 // QuotaParDefaut : enveloppes en attente max par destinataire (parité avec
 // le Forwarder::new(100) des tests Rust).
 const QuotaParDefaut = 100
+
+// FrameNoise marque une connexion chiffrée Noise (premier message).
+const FrameNoise = 0x20
+
+// identityMsgLen : pub Ed25519 (32) || signature de la clé Noise (64).
+const identityMsgLen = 96
 
 // Register branche le relais sur /ws/relay et démarre la purge périodique
 // des enveloppes expirées (TTL applicatif / RGPD). Le store (mémoire ou
@@ -28,8 +47,16 @@ func Register(app *fiber.App, log *slog.Logger, store Store) {
 	}()
 
 	app.Get("/ws/relay", websocket.New(func(c *websocket.Conn) error {
-		// 0x10 Put : 1 + 4 + enveloppe maximale.
-		c.SetReadLimit(5 + MaxEnvelopeSize)
+		// 0x20 Noise : handshake (jusqu'à ~200 o) ; 0x10 Put : 1+4+enveloppe.
+		c.SetReadLimit(5 + MaxEnvelopeSize + 1024)
+		var (
+			handshake       *noise.HandshakeState
+			noiseSend       *noise.CipherState
+			noiseRecv       *noise.CipherState
+			noiseDone       bool
+			identityChecked bool
+			first           = true
+		)
 		for {
 			msgType, msg, err := c.ReadMessage()
 			if err != nil {
@@ -38,12 +65,81 @@ func Register(app *fiber.App, log *slog.Logger, store Store) {
 			if msgType != websocket.BinaryMessage {
 				continue // texte : ignoré, la connexion reste ouverte
 			}
-			resp, ok := HandleMessage(store, msg, uint64(time.Now().Unix()))
+
+			if first {
+				first = false
+				if len(msg) > 0 && msg[0] == FrameNoise {
+					handshake, err = noise.NewResponder()
+					if err != nil {
+						return nil
+					}
+					// -> e : consommer msg1, répondre <- e, ee, s, es.
+					if _, err := handshake.ReadMessage(msg[1:]); err != nil {
+						return nil
+					}
+					reply, err := handshake.WriteMessage(nil)
+					if err != nil {
+						return nil
+					}
+					if err := c.WriteMessage(websocket.BinaryMessage, reply); err != nil {
+						return nil
+					}
+					continue
+				}
+				// Sinon : mode clair historique, traité plus bas.
+			}
+
+			if handshake != nil && !noiseDone {
+				// -> s, se : dernier message du handshake.
+				if _, err := handshake.ReadMessage(msg); err != nil {
+					return nil
+				}
+				noiseSend, noiseRecv = handshake.Split()
+				noiseDone = true
+				continue
+			}
+
+			if handshake != nil && !identityChecked {
+				plain, err := noiseRecv.DecryptWithAd(nil, msg)
+				if err != nil {
+					return nil
+				}
+				if len(plain) != identityMsgLen {
+					return nil
+				}
+				var signature [ed25519.SignatureSize]byte
+				copy(signature[:], plain[32:])
+				// La signature porte sur la clé Noise statique du client.
+				if !ed25519.Verify(ed25519.PublicKey(plain[:32]), handshake.RemoteStatic(), signature[:]) {
+					return nil // liaison invalide : MITM ou falsification
+				}
+				identityChecked = true
+				continue
+			}
+
+			var plaintext []byte
+			if noiseDone {
+				plaintext, err = noiseRecv.DecryptWithAd(nil, msg)
+				if err != nil {
+					return nil
+				}
+			} else {
+				plaintext = msg
+			}
+
+			resp, ok := HandleMessage(store, plaintext, uint64(time.Now().Unix()))
 			if !ok {
 				// Message invalide : le relais Rust coupe aussi la connexion.
 				return nil
 			}
-			if err := c.WriteMessage(websocket.BinaryMessage, resp); err != nil {
+			out := resp
+			if noiseDone {
+				out, err = noiseSend.EncryptWithAd(nil, resp)
+				if err != nil {
+					return nil
+				}
+			}
+			if err := c.WriteMessage(websocket.BinaryMessage, out); err != nil {
 				return nil
 			}
 		}
