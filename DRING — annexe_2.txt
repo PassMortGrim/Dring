@@ -1,0 +1,751 @@
+DRING — Dossier de conception complet
+
+---
+
+## 1. RÉSUMÉ EXÉCUTIF
+
+Dring est une messagerie sécurisée française (texte, audio, vidéo, fichiers) conçue pour le grand public et les professionnels exigeants. Elle se positionne comme une alternative souveraine à WhatsApp/Signal, avec une obsession pour la confidentialité, la résistance aux arnaques et la conformité RGPD. Chaque compte est lié à un numéro de téléphone (anti-bot, anti-usurpation), mais ce numéro n'est jamais exposé aux autres utilisateurs sans consentement explicite. Le chiffrement de bout en bout (protocole double ratchet inspiré de Signal) protège messages, appels et fichiers. L'hébergement est exclusivement français (OVHcloud ou Scaleway). La stratégie anti-arnaque repose sur un scoring de confiance côté serveur sans accès au contenu des messages. Le RGPD est intégré dès la conception : minimisation stricte, durée de rétention courte, droits exercices automatisés. L'arbitrage principal : prioriser la sécurité E2EE et la souveraineté sur la richesse fonctionnelle initiale. Le MVP couvre messagerie texte + appels audio E2EE. Vidéo et fichiers arrivent en V1.
+
+---
+
+## 2. PRD COMPLET
+
+### 2.1 Problème
+
+- WhatsApp (Meta) transfère des métadonnées hors UE, incompatible avec une utilisation institutionnelle française.
+- Signal est excellent techniquement mais US-centré, sans support français, sans stratégie anti-arnaque adaptée au marché FR.
+- Le démarchage téléphonique automatisé par IA est en explosion. Aucune messagerie existante n'y répond structurellement.
+- Les seniors et professions libérales subissent phishing, usurpation, arnaques massives via messageries ouvertes.
+- Les entreprises françaises n'ont pas de solution de messagerie souveraine simple à déployer.
+
+### 2.2 Personas
+
+| Persona | Profil | Besoin principal |
+|---|---|---|
+| **Sophie, 58 ans** | Retraitée, utilisatrice WhatsApp | Ne plus recevoir d'appels/SMS frauduleux |
+| **Karim, 34 ans** | Indépendant consultant | Confidentialité pro, multi-device, fiabilité |
+| **Mairie de Dijon** | DSI institutionnel | Souveraineté, conformité, déploiement maîtrisé |
+| **Lucie, 22 ans** | Étudiante | UX fluide, gratuit, sécurisé |
+| **Dr. Patel** | Médecin libéral | Secret médical, pas de fuite de métadonnées |
+
+### 2.3 User Journeys principaux
+
+**Journey 1 — Inscription**
+Téléchargement → saisie numéro → OTP SMS → création code PIN → génération clé locale → profil minimaliste (pseudo optionnel) → accueil
+
+**Journey 2 — Premier message à inconnu**
+Recherche par pseudo ou lien → profil public minimal → demande de contact → destinataire accepte/refuse → conversation ouverte si accepté → chiffrement E2EE actif
+
+**Journey 3 — Appel audio**
+Sélection contact → bouton appel → négociation WebRTC chiffrée → appel → fin → aucune métadonnée de durée conservée côté serveur après 7 jours
+
+**Journey 4 — Signalement arnaque**
+Réception message suspect → bouton signaler → catégorisation → score de confiance de l'expéditeur dégradé → modération humaine si seuil atteint
+
+### 2.4 Proposition de valeur
+
+- **Pour le grand public** : "La messagerie française qui vous protège des arnaques."
+- **Pour les pros** : "Communicez sans compromis sur la confidentialité, hébergé en France."
+- **Pour les institutions** : "La seule messagerie souveraine conforme RGPD avec chiffrement E2EE."
+
+### 2.5 Fonctionnalités MVP
+
+- Inscription par numéro de téléphone (OTP)
+- Messages texte E2EE (1-to-1 et groupes jusqu'à 50 personnes)
+- Appels audio E2EE
+- Notes vocales E2EE
+- Demande de contact (pas d'ajout forcé)
+- Signalement et blocage
+- Code PIN + biométrie locale
+- Multi-device limité (2 appareils max en MVP)
+
+### 2.6 Fonctionnalités V1
+
+- Appels vidéo E2EE
+- Transfert de fichiers chiffrés (max 50 Mo)
+- Groupes jusqu'à 200 membres
+- Messages éphémères (TTL configurable)
+- Statut de lecture optionnel (désactivable)
+- Sauvegarde chiffrée locale
+
+### 2.7 Fonctionnalités V2
+
+- Canaux de diffusion (lecture seule, abonnés)
+- API entreprise (déploiement on-premise)
+- Messagerie pro avec espaces de travail
+- Vérification d'identité renforcée (optionnelle, label "Vérifié")
+- Intégration annuaire LDAP/SSO pour institutions
+- Stories/statuts éphémères
+
+### 2.8 Non-objectifs
+
+- Pas de réseau social, pas de fil d'actualité
+- Pas de publicité, jamais
+- Pas de collecte de contacts téléphoniques sans consentement explicite
+- Pas de synchronisation automatique du carnet d'adresses (contrairement à WhatsApp)
+- Pas de stockage de messages en clair côté serveur
+
+### 2.9 Critères de succès MVP
+
+- Temps d'inscription < 90 secondes
+- Latence message < 200ms (P95) en France métropolitaine
+- Taux de faux positifs anti-spam < 0,5%
+- Score de disponibilité > 99,5%
+- Aucune donnée en clair sur les serveurs
+
+### 2.10 Métriques produit
+
+- DAU / MAU
+- Taux de conversion inscription → premier message
+- Taux de signalement par utilisateur actif
+- Taux de blocage de comptes malveillants
+- Latence P50/P95/P99 messages et appels
+- Nombre de DSAR (demandes droits RGPD) traitées
+
+### 2.11 Risques produit
+
+| Risque | Probabilité | Impact | Mitigation |
+|---|---|---|---|
+| Adoption faible (effet réseau) | Élevée | Élevé | Cibler d'abord les communautés pro/institutionnelles |
+| Abus de la vérification OTP | Moyenne | Moyen | Rate limiting, détection SIM swap |
+| Faux positifs anti-spam agressifs | Moyenne | Moyen | Scoring progressif, appel humain |
+| Compromission clé côté client | Faible | Élevé | Isolation hardware-backed si possible |
+| Coût infra si scale rapide | Moyenne | Moyen | Architecture horizontalement scalable dès le départ |
+
+### 2.12 Hypothèses de départ
+
+- Les utilisateurs français acceptent de lier leur numéro de téléphone si le bénéfice anti-arnaque est clair.
+- Un numéro de téléphone suffit comme identifiant primaire sans collecte d'email obligatoire.
+- La majorité des arnaques proviennent de comptes jeunes (<7 jours) sans historique de contact.
+- OVHcloud/Scaleway offrent une latence suffisante pour les appels WebRTC en France.
+
+---
+
+## 3. ARCHITECTURE TECHNIQUE CIBLE
+
+### 3.1 Vue d'ensemble
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    CLIENTS                               │
+│  iOS (Swift/SwiftUI)  Android (Kotlin)  Web (Svelte)    │
+│         ↕ TLS 1.3 + Certificate Pinning                 │
+├─────────────────────────────────────────────────────────┤
+│                   EDGE / REVERSE PROXY                   │
+│              Nginx (OVH) + WAF (Sqreen/FR)              │
+├────────────────┬────────────────┬───────────────────────┤
+│   API Gateway  │  Signal Server │   WebRTC SFU          │
+│   (Go/Fiber)   │  (Go adapté)   │   (Mediasoup/Ion)     │
+├────────────────┴────────────────┴───────────────────────┤
+│                   MESSAGE BROKER                         │
+│                   NATS (clustering FR)                   │
+├────────────────┬────────────────┬───────────────────────┤
+│   PostgreSQL   │    Redis       │   MinIO (objets)       │
+│   (primaire)   │  (sessions/   │   (fichiers chiffrés)  │
+│                │   présence)   │                        │
+├────────────────┴────────────────┴───────────────────────┤
+│               COUCHE SÉCURITÉ & OBSERVABILITÉ            │
+│   Vault (secrets)  |  Grafana/Loki  |  OpenTelemetry    │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 3.2 Client Mobile
+
+| Aspect | iOS | Android |
+|---|---|---|
+| Langage | Swift 5.9 + SwiftUI | Kotlin + Jetpack Compose |
+| Crypto | libsignal-client (Rust) via FFI | libsignal-client (Rust) via JNI |
+| Stockage local | SQLCipher (SQLite chiffré) | SQLCipher |
+| Clé de chiffrement stockage | Secure Enclave (iOS) | Android Keystore |
+| Réseau | URLSession + certificate pinning | OkHttp + certificate pinning |
+| Notifications | APNs | FCM (voir note souveraineté) |
+
+**Note souveraineté notifications** : APNs (Apple) et FCM (Google) sont des dépendances non françaises incontournables sur mobile natif. Alternative : UnifiedPush + serveur Ntfy auto-hébergé pour Android. Sur iOS, APNs est imposé par Apple sans alternative viable. Ce point doit être documenté dans la DPIA.
+
+### 3.3 Client Web
+
+- Framework : **SvelteKit** (TypeScript) — léger, performant, pas de React/Meta
+- Crypto : **libsignal-protocol-javascript** (WASM) ou implémentation WebCrypto native
+- Stockage local : IndexedDB chiffré (clé dérivée du PIN utilisateur)
+- WebRTC : API native navigateur
+- Bundler : Vite
+- Hébergement : Pages statiques sur OVHcloud Object Storage + CDN OVH
+
+### 3.4 Backend API
+
+- **Langage** : Go 1.22+ (Fiber framework)
+- **Justification** : Performances, faible empreinte mémoire, goroutines pour le temps réel, écosystème mature, binaires statiques faciles à containeriser
+- Alternative Rust possible pour les composants crypto-critiques (plus sûr mémoire, mais courbe d'apprentissage plus élevée pour une équipe)
+- **Structure** : Microservices légers communiquant via NATS (pas de Kafka pour le MVP, overkill)
+
+Services :
+- `auth-service` : OTP, sessions, refresh tokens
+- `user-service` : profils, contacts, scoring confiance
+- `message-service` : enveloppes de messages chiffrés, routing
+- `call-service` : signalisation WebRTC
+- `media-service` : upload/download fichiers chiffrés
+- `notification-service` : dispatch APNs/FCM/Ntfy
+- `moderation-service` : signalements, scoring, blocages
+
+### 3.5 Messagerie temps réel
+
+- **WebSocket** via NATS JetStream pour la persistance des messages non lus
+- Chaque client maintient une connexion WebSocket authentifiée (JWT court-terme)
+- Les messages sont stockés côté serveur sous forme de **blobs chiffrés** (le serveur ne peut pas lire le contenu)
+- TTL configurable par l'expéditeur (messages éphémères)
+- File d'attente NATS pour la livraison hors-ligne (client déconnecté)
+
+### 3.6 Synchronisation multi-appareils
+
+- Protocole : inspiré du **Sealed Sender** de Signal + Sesame Algorithm
+- Chaque appareil a sa propre paire de clés
+- Les messages sont chiffrés séparément pour chaque appareil de destination
+- L'appareil principal (enrollment) signe les appareils secondaires
+- Maximum 5 appareils par compte (MVP : 2)
+
+### 3.7 Appels audio/vidéo
+
+- **Signalisation** : WebSocket via `call-service` (offre/réponse SDP + ICE candidates)
+- **Transport** : WebRTC avec DTLS-SRTP (chiffrement natif)
+- **SFU** : Mediasoup (Node.js, auto-hébergé) ou **Livekit** (Go, plus moderne)
+- **Recommandation MVP** : Livekit auto-hébergé sur OVHcloud (licence Apache 2.0, code ouvert)
+- **TURN server** : Coturn auto-hébergé (relais pour NAT traversal), hébergé en France
+- Aucune métadonnée d'appel (durée, participants) conservée au-delà de 7 jours
+
+### 3.8 Notifications Push
+
+| Plateforme | Solution | Souveraineté |
+|---|---|---|
+| Android | FCM (Google) — incontournable si play services | ❌ Non souverain |
+| Android (alternatif) | UnifiedPush + Ntfy auto-hébergé | ✅ Souverain |
+| iOS | APNs (Apple) — imposé par la plateforme | ❌ Non souverain |
+| Web | Web Push (VAPID) auto-hébergé | ✅ Souverain |
+
+Les données transmises aux serveurs Apple/Google via notifications push sont **minimisées** : seul un identifiant de session anonyme, jamais le contenu du message.
+
+### 3.9 Stockage
+
+| Type | Solution | Justification |
+|---|---|---|
+| Données utilisateurs | PostgreSQL 16 (OVHcloud DBaaS ou auto-hébergé) | ACID, maturité, extensions crypto |
+| Sessions / présence | Redis 7 (Valkey open-source) | Faible latence, TTL natif |
+| Fichiers / médias | MinIO auto-hébergé (compatible S3) | Souveraineté totale, objets chiffrés côté client |
+| Messages buffered | NATS JetStream | Persistance légère, livraison garantie |
+| Logs | Loki (Grafana Stack) | Auto-hébergeable, efficace |
+| Secrets | HashiCorp Vault | Gestion PKI, rotation clés |
+
+### 3.10 Journalisation
+
+**Principe** : journalisation minimale, justifiée, durée limitée.
+
+Ce qui est loggué :
+- Événements d'authentification (succès/échec, IP hashée)
+- Erreurs applicatives (sans données personnelles)
+- Signalements anti-abus (pseudonymisés)
+- Métriques de performance (agrégées)
+
+Ce qui n'est **jamais** loggué :
+- Contenu des messages
+- Numéros de téléphone en clair dans les logs
+- Graphe social complet des utilisateurs
+- Durée exacte des appels après 7 jours
+
+### 3.11 Sauvegarde
+
+- PostgreSQL : sauvegarde chiffrée quotidienne (AES-256) sur OVHcloud Object Storage dans une région différente
+- Les fichiers MinIO : réplication cross-datacenter chiffrée
+- Les clés de chiffrement des sauvegardes sont stockées dans Vault, séparées des données
+- Rétention : 30 jours pour les sauvegardes opérationnelles, 7 jours pour les logs
+
+### 3.12 Administration
+
+- Interface d'administration web interne (SvelteKit + authentification MFA obligatoire)
+- Accès admin via VPN uniquement (Wireguard)
+- Séparation des rôles : `admin`, `modérateur`, `support`, `sécurité`
+- Toute action admin est auditée (journal immuable)
+- Accès aux données utilisateurs : uniquement sur réquisition judiciaire documentée
+
+---
+
+## 4. STACK TECHNIQUE RECOMMANDÉE
+
+| Couche | Option retenue | Souveraineté | Alternative française |
+|---|---|---|---|
+| Mobile iOS | Swift + SwiftUI | 🟡 Apple (incontournable) | — |
+| Mobile Android | Kotlin + Compose | 🟡 Google (incontournable) | — |
+| Client web | SvelteKit + TypeScript | ✅ Open source neutre | — |
+| Backend API | Go 1.22 + Fiber | ✅ Open source neutre | — |
+| Protocole E2EE | libsignal (Rust) | ✅ Open source | — |
+| Base de données | PostgreSQL 16 | ✅ Open source | OVH DBaaS |
+| Cache | Valkey (fork Redis OSS) | ✅ Open source | — |
+| Message broker | NATS JetStream | ✅ Open source | — |
+| Fichiers objets | MinIO | ✅ Open source | OVH Object Storage |
+| SFU audio/vidéo | Livekit (Go) | ✅ Open source | — |
+| TURN | Coturn | ✅ Open source | — |
+| Notifications web | VAPID auto-hébergé | ✅ Souverain | — |
+| Notifications mobile | FCM + APNs | ❌ US | Ntfy (Android uniquement) |
+| Secrets | HashiCorp Vault | 🟡 BSL license | OpenBao (fork OSS) |
+| Reverse proxy | Nginx | ✅ Open source | — |
+| WAF | ModSecurity + règles OWASP | ✅ Open source | Sqreen (Datadog FR origin) |
+| Hébergement | OVHcloud ou Scaleway | ✅ Français | Les deux sont valides |
+| CI/CD | Gitea + Woodpecker CI | ✅ Open source auto-hébergé | GitLab CE (alternatif) |
+| Observabilité | Grafana + Loki + Tempo | ✅ Open source | — |
+| Métriques | Prometheus + Grafana | ✅ Open source | — |
+| Tests | Go test + Playwright + k6 | ✅ Open source | — |
+| Containerisation | Docker + Kubernetes (K3s) | ✅ Open source | OVH Managed Kubernetes |
+
+**Langages recommandés** :
+- **Go** : backend API, services métier → performances, simplicité opérationnelle, bonne bibliothèque crypto
+- **Rust** : composants crypto critiques (wrapping libsignal) → sécurité mémoire maximale
+- **TypeScript + SvelteKit** : client web → typage fort, bundle léger, pas de dépendance Meta/React
+- **Swift / Kotlin** : clients mobiles natifs → accès Secure Enclave / Android Keystore obligatoire pour la sécurité des clés
+
+---
+
+## 5. MODÈLE DE SÉCURITÉ
+
+### 5.1 Chiffrement E2EE
+
+**Protocole** : Double Ratchet Algorithm + X3DH (Extended Triple Diffie-Hellman), implémentation via **libsignal** (Rust, audité, open source Signal Foundation).
+
+| Élément | Détail |
+|---|---|
+| Échange de clés initial | X3DH : clés d'identité + pre-keys one-time |
+| Chiffrement session | Double Ratchet : AES-256-CBC + HMAC-SHA256 |
+| Messages de groupe | Sender Keys (une clé par groupe, distribuée chiffrée) |
+| Forward secrecy | Oui : chaque message a une clé dérivée différente |
+| Break-in recovery | Oui : ratchet forward après compromission |
+| Authentification du chiffrement | AEAD (AES-256-GCM) |
+
+**Ce que le serveur voit** : enveloppes chiffrées opaques, destinataire anonymisé (identifiant interne, pas numéro), timestamp approximatif (arrondi à la minute).
+
+**Limites** :
+- Si l'appareil client est compromis (malware), le E2EE ne protège plus
+- Les métadonnées (qui parle à qui, quand) restent partiellement visibles côté serveur même avec E2EE → atténué par le Sealed Sender
+
+### 5.2 Vérification numéro de téléphone
+
+**Menace** : inscription massive de bots, usurpation d'identité.
+
+**Solution** :
+1. OTP SMS via **OVH SMS API** (français) ou **Twilio** (US, à éviter si possible) → recommandation : **Brevo SMS** (français, ex-Sendinblue) ou **sfr-business** ou **octopush.com** (FR)
+2. Le numéro de téléphone est **haché** (Argon2id + sel serveur) avant stockage → le serveur stocke `H(phone)`, pas le numéro en clair
+3. Le numéro n'est jamais visible par les autres utilisateurs (sauf si l'utilisateur l'autorise explicitement)
+4. La recherche d'un contact par numéro utilise un **Private Set Intersection** (PSI) côté client : le client envoie des hachés, le serveur compare sans connaître le numéro original
+
+**Limites** : Le hash du numéro peut être attaqué par force brute (l'espace des numéros FR est ~10^9). Mitigation : sel long + Argon2id avec coût mémoire élevé + rate limiting strict.
+
+### 5.3 Protection SIM Swap
+
+**Menace** : attaquant qui prend le contrôle du numéro via opérateur.
+
+**Protections** :
+- Délai de 24h obligatoire avant de pouvoir utiliser un nouveau SIM pour se connecter à un compte existant
+- Alerte email/notification sur les appareils existants lors d'une tentative de réauthentification OTP
+- Code de récupération (12 mots, généré localement, jamais transmis au serveur) à configurer à l'inscription
+- Option : second facteur TOTP (RFC 6238) en plus de l'OTP SMS
+- Limite : si l'attaquant contrôle le SIM ET l'appareil, la protection devient difficile
+
+### 5.4 Anti-énumération
+
+**Menace** : scraping des numéros pour construire une base de données.
+
+**Protections** :
+- Recherche par numéro impossible depuis l'API publique (PSI uniquement)
+- Rate limiting strict : 10 lookups/heure par IP + par compte
+- CAPTCHAs adaptatifs si comportement anormal détecté
+- Les réponses "existe/n'existe pas" sont délibérément lentes et identiques (timing attack prevention)
+
+### 5.5 Anti-replay
+
+- Chaque message signé avec un nonce unique (96 bits aléatoires)
+- Fenêtre de replay : 5 minutes côté serveur
+- Les nonces vus sont stockés en Redis avec TTL 10 minutes
+
+### 5.6 Protection des métadonnées
+
+**Menace** : graphe social reconstitué depuis les métadonnées.
+
+**Protections** :
+- **Sealed Sender** : l'expéditeur est chiffré dans l'enveloppe, le serveur ne connaît que le destinataire
+- Timestamps arrondis à la minute (pas de précision milliseconde)
+- Les accusés de réception sont optionnels et chiffrés
+- Pas de stockage du graphe social côté serveur (pas de table "contacts" globale sur le serveur)
+- Métadonnées d'appel (durée, interlocuteurs) effacées après 7 jours
+
+### 5.7 Gestion des clés
+
+| Clé | Stockage | Rotation |
+|---|---|---|
+| Clé d'identité (IK) | Secure Enclave / Android Keystore | Jamais (sauf réinitialisation) |
+| Signed pre-key (SPK) | Secure Enclave / Keystore | Toutes les 2 semaines |
+| One-time pre-keys (OPK) | Secure Enclave / Keystore | Consommées à l'usage, rechargées |
+| Clé de chiffrement locale (DB) | Dérivée du PIN via PBKDF2/Argon2 | À chaque changement de PIN |
+| Clés sessions | Mémoire uniquement (non persistées en clair) | À chaque ratchet step |
+
+**Aucune clé privée ne quitte l'appareil.**
+
+### 5.8 Récupération de compte
+
+- Phrase de récupération (12 mots BIP39, générée localement à l'inscription)
+- Stockée uniquement par l'utilisateur (jamais sur les serveurs Dring)
+- Permet de réinstaller l'application et retrouver les contacts (pas l'historique des messages, qui est E2EE non récupérable)
+- Sans la phrase : réinitialisation complète du compte (perte de l'historique, reconstruction des contacts)
+- Limite : si la phrase est perdue, le compte historique est irrécupérable → compromis sécurité/usabilité délibéré
+
+### 5.9 Sécurité appels audio/vidéo
+
+- DTLS-SRTP natif (WebRTC obligatoire)
+- Vérification SAS (Short Authentication String) optionnelle : deux chiffres affichés à l'écran pendant l'appel pour détecter un man-in-the-middle
+- Pas d'enregistrement côté serveur
+- Les clés SRTP sont négociées E2EE via le canal de signalisation chiffré
+
+### 5.10 Compromission partielle d'un serveur
+
+**Architecture** conçue pour résister à un serveur compromis :
+- Messages chiffrés opaques : un serveur compromis voit des bytes aléatoires
+- Les clés privées ne sont jamais sur les serveurs
+- Sealed Sender : même le serveur de messages ne connaît pas l'expéditeur
+- Vault pour les secrets infra : rotation automatique des credentials si compromission détectée
+- Séparation des services : compromettre le `message-service` ne donne pas accès à `auth-service` ou à la base utilisateurs
+
+---
+
+## 6. STRATÉGIE ANTI-ARNAQUE & ANTI-DÉMARCHAGE
+
+### 6.1 Scoring de confiance
+
+Chaque compte reçoit un **Trust Score** (0-100), calculé côté serveur sans accès au contenu des messages :
+
+| Signal | Impact |
+|---|---|
+| Ancienneté du compte | +1 point/semaine (max +20) |
+| Numéro de téléphone vérifié | +15 |
+| Appareils stables (même device_id > 30j) | +10 |
+| Contacts mutuels avec des comptes de confiance | +5 par contact (max +20) |
+| Zéro signalement reçu | +15 |
+| Signalements reçus | -10 par signalement confirmé |
+| Comportement d'envoi anormal (volume) | -20 |
+| SIM swap récent (<30j) | -30 |
+| Compte < 7 jours | Score bloqué à max 30 |
+
+### 6.2 Limitation du premier contact
+
+- Un compte avec score < 40 ne peut pas initier de contact avec plus de **5 nouveaux destinataires par jour**
+- Le premier message d'un inconnu arrive dans une **boîte de demandes** (comme Instagram), pas dans les conversations principales
+- Les appels d'inconnus (score < 50) sont bloqués par défaut et nécessitent une approbation explicite
+- Option "Mode silencieux" : seuls les contacts approuvés peuvent appeler ou envoyer des messages
+
+### 6.3 Détection d'automatisation
+
+Heuristiques côté serveur (sans analyser le contenu) :
+- **Volume** : plus de 20 messages/minute depuis un compte → throttling automatique
+- **Régularité** : envoi à intervalles réguliers au milliseconde (pattern bot) → suspension temporaire
+- **Ratio nouveaux/anciens contacts** : un compte qui contacte massivement des inconnus → flag
+- **Fingerprinting d'appareil** : détection de clients non-officiels (modifiés pour automatisation)
+- **Analyse comportementale session** : pas de mouvements de souris, pas d'interactions UI → suspicion
+- Pas d'analyse linguistique du contenu (E2EE empêche de toute façon)
+
+### 6.4 Friction adaptative
+
+| Trust Score | Comportement |
+|---|---|
+| 0–30 | CAPTCHA à chaque nouvelle conversation, limite 3 messages initiaux |
+| 31–50 | Délai de 24h avant premier contact accepté, avertissement au destinataire |
+| 51–70 | Normal avec mention "contact non vérifié" |
+| 71–100 | Normal, aucune friction |
+
+### 6.5 Signalement
+
+- Bouton signalement accessible en 2 taps maximum
+- Catégories : Arnaque financière / Usurpation d'identité / Démarchage non sollicité / Contenu inapproprié / Harcèlement
+- Signalement anonyme pour l'expéditeur
+- 3 signalements indépendants → restriction automatique du compte signalé
+- 5 signalements → suspension et revue humaine
+
+### 6.6 Vérification progressive
+
+- Niveau 0 : numéro de téléphone vérifié (OTP)
+- Niveau 1 : compte > 30 jours, comportement normal
+- Niveau 2 (optionnel) : vérification d'identité via France Connect (pour usage pro/institutionnel)
+- Niveau 3 (optionnel) : label "Professionnel vérifié" après vérification SIRET
+
+### 6.7 Protection publics vulnérables
+
+- Option "Mode senior" : tous les appels/messages d'inconnus bloqués par défaut, uniquement les contacts de la liste blanche
+- Signalement simplifié : un bouton rouge visible permanent
+- Avertissements proactifs lors de réception de premiers messages avec patterns d'arnaque connus (urgence, gain d'argent, etc.) — analysé côté client sur des patterns locaux, pas côté serveur
+
+### 6.8 Réduction des faux positifs
+
+- Le scoring est progressif : pas de blocage immédiat sans accumulation de signaux
+- Un utilisateur peut contester une restriction via un formulaire (traitement sous 48h)
+- Les comptes avec ancienneté élevée ont un seuil de déclenchement plus élevé
+- Les faux positifs connus sont remontés pour calibrer les seuils (boucle d'amélioration mensuelle)
+
+---
+
+## 7. CADRE RGPD
+
+### 7.1 Données collectées
+
+| Donnée | Finalité | Base légale supposée | Conservation |
+|---|---|---|---|
+| Numéro de téléphone (haché) | Authentification, anti-bot | Exécution du contrat | Durée du compte + 1 an |
+| Pseudo (optionnel) | Identification sociale | Consentement | Durée du compte |
+| Clés publiques | E2EE, chiffrement | Exécution du contrat | Durée du compte |
+| IP de connexion (hashée) | Sécurité, anti-abus | Intérêt légitime | 7 jours |
+| Device ID anonymisé | Multi-device, anti-fraud | Exécution du contrat | Durée du compte |
+| Trust Score | Anti-arnaque | Intérêt légitime | Durée du compte |
+| Signalements émis/reçus | Modération | Intérêt légitime | 6 mois après résolution |
+| Enveloppes chiffrées (messages) | Transport, stockage tampon | Exécution du contrat | 30 jours si non délivrés, sinon suppression |
+| Métadonnées appels (durée, participants) | Facturation potentielle, sécurité | Intérêt légitime | 7 jours |
+
+⚠️ **À valider avec juriste RGPD** : la base légale "intérêt légitime" pour le Trust Score et l'IP hashée. Le test d'équilibre doit être documenté.
+
+### 7.2 Droits des personnes
+
+| Droit | Implémentation |
+|---|---|
+| Accès (Art. 15) | Export JSON automatisé sous 72h via interface utilisateur |
+| Rectification (Art. 16) | Modification du pseudo en temps réel |
+| Effacement (Art. 17) | Suppression du compte : toutes les données supprimées sous 30 jours (sauf obligations légales) |
+| Portabilité (Art. 20) | Export de l'historique local (stocké côté client, pas côté serveur) |
+| Opposition (Art. 21) | Désactivation du Trust Score public, opt-out de toute analyse comportementale |
+| Limitation (Art. 18) | Gel du traitement sur demande pendant investigation |
+
+### 7.3 DPIA
+
+Une DPIA (analyse d'impact) est **obligatoire** pour Dring car :
+- Traitement à grande échelle de données de communication
+- Profilage (Trust Score)
+- Utilisation de données biométriques (numéro de téléphone comme identifiant unique)
+
+⚠️ **À faire valider par un DPO/juriste RGPD avant lancement.**
+
+Points DPIA critiques :
+- Collecte du numéro de téléphone : justification de la nécessité
+- Trust Score : critères, impact sur les droits, contestabilité
+- Notifications push via FCM/APNs : transfert hors UE, analyse des risques
+- Conservation des enveloppes chiffrées : durée minimale justifiée
+
+### 7.4 Sous-traitants
+
+| Sous-traitant | Rôle | Localisation | DPA signé |
+|---|---|---|---|
+| OVHcloud ou Scaleway | Hébergement | France | ✅ Obligatoire |
+| Brevo/Octopush | SMS OTP | France | ✅ Obligatoire |
+| Apple (APNs) | Notifications iOS | USA | ⚠️ Clauses contractuelles types UE |
+| Google (FCM) | Notifications Android | USA | ⚠️ Clauses contractuelles types UE |
+| OpenBao/Vault | Gestion secrets | Auto-hébergé | N/A |
+
+⚠️ Les transferts vers Apple et Google (notifications) constituent des transferts hors UE à documenter dans le registre de traitement et à couvrir par des clauses contractuelles types (SCCs). À valider juridiquement.
+
+### 7.5 Transferts hors UE
+
+- APNs et FCM : transferts hors UE inévitables pour les notifications mobiles. Mitigation : les payloads sont vides (aucun contenu, juste un identifiant de réveil). Couverture : SCCs + BCR Apple/Google.
+- Aucun autre transfert hors UE prévu dans l'architecture.
+
+### 7.6 Gestion des incidents
+
+Processus de gestion des violations de données :
+1. Détection (monitoring automatique des anomalies)
+2. Qualification : données personnelles impactées ? Volume ? Sensibilité ?
+3. Si violation avérée : notification CNIL sous **72 heures** (Art. 33 RGPD)
+4. Si risque élevé pour les personnes : notification individuelle (Art. 34)
+5. Documentation dans le registre des violations
+6. Post-mortem et mesures correctives
+
+### 7.7 Registre des traitements
+
+Le registre doit couvrir (à établir avec un DPO) :
+- Nom et coordonnées du responsable de traitement
+- Finalités de chaque traitement
+- Catégories de personnes concernées
+- Catégories de données
+- Destinataires
+- Transferts hors UE
+- Délais de conservation
+- Mesures de sécurité
+
+---
+
+## 8. DÉPLOIEMENT SOUVERAIN EN FRANCE
+
+### 8.1 Hébergement
+
+**Recommandation** : **OVHcloud** (Roubaix/Gravelines/Strasbourg) ou **Scaleway** (Paris/Amsterdam).
+
+Critères de choix :
+- OVHcloud : plus large catalogue, managed Kubernetes, certifié HDS (santé), SecNumCloud en cours
+- Scaleway : plus moderne, meilleure DX, prix agressifs, également français
+
+**Recommandation MVP** : Scaleway pour la simplicité de démarrage, migration vers OVHcloud possible si besoin de certifications plus strictes (HDS, SecNumCloud).
+
+### 8.2 Architecture infra MVP
+
+```
+Scaleway Paris (zone primaire)
+├── Managed Kubernetes (K3s ou Kapsule)
+│   ├── Pods : auth, user, message, call, media, notification, moderation
+│   ├── Pods : NATS cluster (3 nœuds)
+│   ├── Pods : Livekit SFU
+│   └── Pods : Coturn
+├── Managed PostgreSQL (HA, 2 nœuds)
+├── Managed Redis (Valkey)
+├── Object Storage (MinIO ou Scaleway Object Storage)
+└── Load Balancer + WAF
+
+Scaleway Amsterdam (zone secondaire — PRA)
+├── Réplique PostgreSQL (standby)
+├── Réplique Object Storage
+└── Scaleway Kubernetes (dormant, activable en 15min)
+```
+
+### 8.3 Segmentation réseau
+
+- VPC privé : les services backend ne sont pas exposés sur Internet
+- Seuls les points d'entrée (Load Balancer, TURN) sont exposés publiquement
+- Réseau admin (Wireguard VPN) séparé du réseau applicatif
+- Base de données accessible uniquement depuis le VPC interne
+
+### 8.4 Gestion des secrets
+
+- **OpenBao** (fork open source de Vault) pour la gestion des secrets
+- Rotation automatique des credentials DB toutes les 24h
+- Clés de chiffrement des sauvegardes stockées séparément des données
+- Aucun secret en dur dans le code ou les variables d'environnement non chiffrées
+- Secrets injectés à runtime via OpenBao Agent
+
+### 8.5 Supervision
+
+- **Prometheus** : métriques applicatives et infra
+- **Grafana** : dashboards, alerting
+- **Loki** : agrégation de logs (sans données personnelles)
+- **Tempo** : tracing distribué
+- **Alertes** : PagerDuty (FR : Zabbix en alternative open source)
+- Astreinte : rotation hebdomadaire, SLA interne 4h en heures ouvrées
+
+### 8.6 PRA/PCA
+
+| Scénario | RTO cible | RPO cible | Procédure |
+|---|---|---|---|
+| Panne d'un pod | < 2 min | 0 | Kubernetes restart automatique |
+| Panne d'un nœud K8s | < 5 min | 0 | Rescheduling automatique |
+| Panne zone primaire | < 15 min | < 5 min | Basculement sur zone secondaire (Amsterdam) |
+| Panne totale OVH/Scaleway | < 4h | < 1h | Redéploiement sur autre provider (OVH ↔ Scaleway) |
+
+### 8.7 Stratégie de release
+
+- GitFlow : branches `main` (prod) + `staging` + `feature/*`
+- CI/CD : Gitea + Woodpecker CI (auto-hébergé)
+- Tests automatiques obligatoires : unit, integration, sécurité (SAST avec Gosec pour Go)
+- Déploiement : Kubernetes rolling update (zéro downtime)
+- Feature flags pour les nouvelles fonctionnalités
+- Canary deployment sur 5% du trafic avant rollout complet
+
+---
+
+## 9. ROADMAP PRODUIT
+
+### Phase 1 — MVP (Mois 1-4)
+
+**Objectifs** : Fonctionnalité de base opérationnelle, sécurité E2EE validée, déployé en France.
+
+**Fonctionnalités** :
+- Inscription OTP + PIN
+- Messages texte E2EE (1-to-1)
+- Notes vocales E2EE
+- Appels audio E2EE (WebRTC)
+- Demande de contact
+- Blocage et signalement de base
+- Client mobile iOS + Android
+- Client web basique
+- Trust Score v1 (règles simples)
+
+**Dépendances** :
+- Audit de sécurité minimal du protocole E2EE avant lancement
+- DPA signés avec OVH/Scaleway et fournisseur SMS
+- DPIA rédigée et revue juriste
+
+**Risques** :
+- Retard sur l'implémentation libsignal (courbe d'apprentissage)
+- Rejection App Store si politique anti-spam insuffisamment documentée
+
+**Livrables** :
+- Application iOS + Android publiée (beta fermée)
+- Client web fonctionnel
+- Documentation sécurité
+- DPIA v1
+
+### Phase 2 — V1 (Mois 5-9)
+
+**Objectifs** : Compléter les fonctionnalités de messagerie, améliorer l'anti-arnaque, lancer en accès public.
+
+**Fonctionnalités** :
+- Appels vidéo E2EE
+- Messages de groupe (jusqu'à 200)
+- Transfert de fichiers chiffrés
+- Messages éphémères
+- Multi-device (jusqu'à 5)
+- Trust Score v2 (ML sur métadonnées)
+- Interface d'administration v1
+- Export RGPD automatisé
+- Mode senior / Mode silencieux
+
+**Dépendances** :
+- Audit de sécurité complet (cabinet tiers)
+- Certification ANSSI (si budget)
+
+**Livrables** :
+- Lancement public
+- Rapport d'audit de sécurité
+- Documentation RGPD complète
+- API publique documentée
+
+### Phase 3 — V2 (Mois 10-18)
+
+**Objectifs** : Monétisation, marché institutionnel, fonctionnalités avancées.
+
+**Fonctionnalités** :
+- API entreprise + déploiement on-premise
+- Intégration France Connect (vérification identité)
+- SSO/LDAP pour institutions
+- Canaux de diffusion
+- Messagerie pro (espaces de travail)
+- Statistiques d'usage pour admins d'organisation
+- Conformité HDS (pour usage médical)
+
+**Livrables** :
+- Offre B2B tarifée
+- Certification HDS (si marché santé)
+- Label "Solution de Confiance" si possible
+
+---
+
+## 10. TABLEAU DE DÉCISION
+
+| Composant | Options | Recommandation | Souveraineté | Maturité | Complexité | Risques | Commentaire |
+|---|---|---|---|---|---|---|---|
+| Hébergement | OVHcloud, Scaleway, Outscale | Scaleway (MVP), OVHcloud (scale) | ✅ FR | ⭐⭐⭐⭐ | Faible | Dépendance mono-provider | Migrer vers multi-cloud en V2 |
+| Backend API | Go/Fiber, Rust/Axum, Node.js | Go/Fiber | ✅ OS | ⭐⭐⭐⭐⭐ | Moyenne | — | Performances, simplicité opérationnelle |
+| Protocole E2EE | libsignal, MLS (IETF), custom | libsignal | ✅ OS | ⭐⭐⭐⭐⭐ | Haute | Dépendance Signal Foundation | MLS pour la V2 (groupes larges) |
+| Base de données | PostgreSQL, CockroachDB, MySQL | PostgreSQL 16 | ✅ OS | ⭐⭐⭐⭐⭐ | Faible | — | Standard, maturité maximale |
+| Cache | Redis, Valkey, Dragonfly | Valkey (fork Redis OSS) | ✅ OS | ⭐⭐⭐⭐ | Faible | Moins de support communautaire que Redis | Evite la license SSPL de Redis 7.4+ |
+| Message broker | NATS, Kafka, RabbitMQ | NATS JetStream | ✅ OS | ⭐⭐⭐⭐ | Faible | Moins connu que Kafka | Suffisant pour MVP, scalable |
+| SFU audio/vidéo | Livekit, Mediasoup, Jitsi | Livekit | ✅ OS | ⭐⭐⭐⭐ | Moyenne | — | Go, performant, bien maintenu |
+| TURN server | Coturn, Pion TURN | Coturn | ✅ OS | ⭐⭐⭐⭐⭐ | Faible | — | Standard de facto |
+| Stockage objets | MinIO, OVH Object Storage, Ceph | MinIO | ✅ OS | ⭐⭐⭐⭐⭐ | Faible | — | S3-compatible, souverain |
+| Secrets | Vault, OpenBao, Infisical | OpenBao | ✅ OS | ⭐⭐⭐ | Moyenne | Fork récent, moins mature | Alternative à Vault BSL |
+| Observabilité | Datadog, Grafana Stack, NewRelic | Grafana+Loki+Tempo | ✅ OS auto-hébergé | ⭐⭐⭐⭐ | Moyenne | — | Coût maîtrisé, souverain |
+| CI/CD | GitHub Actions, Gitea+Woodpecker, GitLab CE | Gitea + Woodpecker | ✅ OS auto-hébergé | ⭐⭐⭐ | Moyenne | Moins de plugins que GitLab | GitHub Actions = US, éviter |
+| SMS OTP | Twilio, Brevo, Octopush | Brevo ou Octopush | ✅ FR | ⭐⭐⭐⭐ | Faible | Dépendance opérateur | Brevo = ex-Sendinblue, français |
+| Notifications Android | FCM, UnifiedPush+Ntfy | FCM (défaut) + Ntfy (option) | ❌ FCM US | ⭐⭐⭐⭐⭐ | Faible | Transfert hors UE | Proposer Ntfy comme option avancée |
+| Notifications iOS | APNs | APNs (imposé Apple) | ❌ US | ⭐⭐⭐⭐⭐ | Faible | Transfert hors UE inévitable | Payload vide pour minimiser les données |
+| WAF | Nginx+ModSecurity, Cloudflare, Baleen | Nginx + ModSecurity + règles OWASP | ✅ OS | ⭐⭐⭐⭐ | Moyenne | Maintenance règles | Cloudflare = US, à éviter |
+
+---
+
+## 11. CODE SOURCE COMPLET MVP
+
+Je vais maintenant produire le code source structuré du MVP. Vu la complexité (application complète), je fournis les fichiers essentiels avec commentaires exhaustifs.
