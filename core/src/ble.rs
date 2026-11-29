@@ -22,6 +22,10 @@ pub enum BleError {
     IndexOutOfRange,
     #[error("mtu too small (min {min})")]
     MtuTooSmall { min: usize },
+    #[error("adapter: {0}")]
+    Adapter(String),
+    #[error("périphérique Dring introuvable")]
+    NotFound,
 }
 
 /// Lien GATT : une caractéristique en écriture, une en notification.
@@ -181,3 +185,9 @@ mod tests {
         assert!(reassembler.ingest(&bad).is_err());
     }
 }
+
+// Adaptateur natif BLE : btleplug (BlueZ, CoreBluetooth, WinRT).
+// Jamais compilé pour la cible WASM (le client web passe par Web Bluetooth,
+// TODO, ou par les transports hôte).
+#[cfg(all(not(target_arch = "wasm32"), feature = "ble"))]
+pub mod native;
