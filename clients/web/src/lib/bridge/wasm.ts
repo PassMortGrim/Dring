@@ -1,0 +1,80 @@
+// Pont réel vers le moteur Rust (dring-core) compilé en WASM.
+//
+// Compilation du moteur :
+//   cargo install wasm-pack
+//   wasm-pack build core/wasm --target web --out-dir ../../clients/web/src/lib/wasm
+//
+// Tant que ce dossier n'existe pas, createWasmBridge renvoie null et
+// l'interface bascule en mode démonstration.
+
+import type { DringBridge, EngineHandle, IdentityBundleJson, PendingMessage } from './types';
+
+interface WasmEngineInfo {
+  handle: number;
+  identity: string;
+  dhStatic: string;
+  signature: string;
+}
+
+let wasm: any = null;
+
+export async function createWasmBridge(): Promise<DringBridge | null> {
+  try {
+    const url = new URL('./wasm/dring_wasm.js', import.meta.url).href;
+    wasm = await import(/* @vite-ignore */ url);
+    if (typeof wasm?.engine_create !== 'function') return null;
+  } catch {
+    return null;
+  }
+
+  const bridge: DringBridge = {
+    kind: 'wasm',
+
+    createEngine(): EngineHandle {
+      const info: WasmEngineInfo = JSON.parse(wasm.engine_create());
+      return { id: info.handle };
+    },
+
+    myIdentity(handle) {
+      return wasm.engine_identity(handle.id);
+    },
+
+    myBundle(handle): IdentityBundleJson {
+      return JSON.parse(wasm.engine_bundle(handle.id));
+    },
+
+    addContact(handle, identity, dhStatic, signature) {
+      wasm.engine_add_contact(handle.id, identity, dhStatic, signature);
+    },
+
+    send(handle, peerIdentity, text) {
+      return wasm.engine_send(handle.id, peerIdentity, text) as string;
+    },
+
+    receive(handle, envelopeHex) {
+      wasm.engine_receive(handle.id, envelopeHex);
+    },
+
+    pending(handle): PendingMessage[] {
+      return JSON.parse(wasm.engine_pending(handle.id)) as PendingMessage[];
+    },
+
+    acknowledge(handle, id) {
+      wasm.engine_ack(handle.id, id);
+    },
+
+    due(handle) {
+      return JSON.parse(wasm.engine_due(handle.id)) as string[];
+    },
+
+    markSent(handle, id) {
+      wasm.engine_mark_sent(handle.id, id);
+    },
+
+    markFailed(handle, id) {
+      wasm.engine_mark_failed(handle.id, id);
+    }
+  };
+
+  return bridge;
+}

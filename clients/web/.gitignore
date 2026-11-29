@@ -1,0 +1,5 @@
+node_modules/
+build/
+.svelte-kit/
+# Sortie de wasm-pack (générée, non versionnée)
+src/lib/wasm/

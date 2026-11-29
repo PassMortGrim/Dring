@@ -1,0 +1,127 @@
+/* Dring : variables de thème et styles de base */
+
+:root {
+  --radius: 12px;
+  --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Valeurs par défaut (thème Dring) */
+  --accent: #e11d48;
+  --bubble-out: #e11d48;
+  --bubble-out-text: #ffffff;
+}
+
+/* Modes clair / sombre */
+:root[data-mode='light'] {
+  --bg: #eef1f4;
+  --panel: #ffffff;
+  --panel-2: #f6f8fa;
+  --text: #10151a;
+  --muted: #64707a;
+  --border: #d9dfe5;
+  --bubble-in: #ffffff;
+}
+:root[data-mode='dark'] {
+  --bg: #0d1117;
+  --panel: #161b22;
+  --panel-2: #1b2129;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --border: #2a3139;
+  --bubble-in: #212934;
+}
+
+/* Thèmes : accent et bulles sortantes, inspirés des interfaces connues */
+:root[data-theme='dring']    { --accent: #e11d48; --bubble-out: #e11d48; --bubble-out-text: #ffffff; }
+:root[data-theme='discord']  { --accent: #5865f2; --bubble-out: #5865f2; --bubble-out-text: #ffffff; }
+:root[data-theme='signal']   { --accent: #3a76f0; --bubble-out: #3a76f0; --bubble-out-text: #ffffff; }
+:root[data-theme='telegram'] { --accent: #2aabee; --bubble-out: #2aabee; --bubble-out-text: #ffffff; }
+:root[data-theme='whatsapp'] { --accent: #25d366; --bubble-out: #d9fdd3; --bubble-out-text: #10151a; }
+:root[data-theme='whatsapp'][data-mode='dark'] { --bubble-out: #005c4b; --bubble-out-text: #e9edef; }
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--text); }
+
+.app { display: grid; grid-template-columns: 320px 1fr; height: 100vh; }
+
+.panel { background: var(--panel); }
+
+.sidebar { border-right: 1px solid var(--border); padding: 16px; overflow-y: auto; }
+.sidebar h1 { font-size: 20px; margin: 0 0 6px; }
+.sidebar section { margin-top: 20px; }
+.sidebar h2 {
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--muted); margin: 0 0 8px;
+}
+.sidebar summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+.badge {
+  font-size: 11px; padding: 3px 8px; border-radius: 999px;
+  background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+}
+.badge.wasm { color: var(--accent); border-color: var(--accent); }
+
+.identity {
+  display: block; font-size: 11px; word-break: break-all;
+  background: var(--panel-2); padding: 6px 8px; border-radius: 8px; color: var(--muted);
+}
+
+input, textarea {
+  width: 100%; margin: 6px 0; padding: 8px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--panel-2);
+  color: var(--text); font-family: var(--font); font-size: 13px;
+}
+textarea[readonly] { font-size: 10px; word-break: break-all; color: var(--muted); }
+
+.sidebar section > button, details button {
+  padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); font-size: 13px;
+}
+.sidebar section > button:hover, details button:hover { border-color: var(--accent); }
+
+.sidebar ul { list-style: none; padding: 0; margin: 0; }
+.sidebar li button {
+  width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px;
+  border: none; background: transparent; color: var(--text); font-size: 14px;
+}
+.sidebar li button:hover { background: var(--panel-2); }
+.sidebar li button.active { background: var(--accent); color: #ffffff; }
+
+.themes, .modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.themes button, .modes button {
+  padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); font-size: 12px;
+}
+.themes button.active, .modes button.active {
+  background: var(--accent); border-color: var(--accent); color: #ffffff;
+}
+
+.chat { display: flex; flex-direction: column; }
+.messages {
+  flex: 1; overflow-y: auto; padding: 24px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.bubble {
+  max-width: 70%; padding: 10px 14px; border-radius: var(--radius);
+  background: var(--bubble-in); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  align-self: flex-start;
+}
+.bubble p { margin: 0; font-size: 14px; line-height: 1.45; }
+.bubble.out { align-self: flex-end; background: var(--bubble-out); color: var(--bubble-out-text); }
+
+.composer {
+  display: flex; gap: 8px; padding: 14px 16px;
+  border-top: 1px solid var(--border); background: var(--panel);
+}
+.composer input { flex: 1; margin: 0; }
+.composer button {
+  padding: 8px 18px; border-radius: 999px; border: none;
+  background: var(--accent); color: #ffffff; font-size: 14px;
+}
+
+.empty { margin: auto; color: var(--muted); }
+.error { color: #e5484d; font-size: 12px; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; }
+  .sidebar { display: none; }
+}
