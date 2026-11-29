@@ -14,7 +14,10 @@ type Config struct {
 	DevOTP          string // MVP uniquement ; production : fournisseur SMS français
 	EnvelopeTTL     time.Duration
 	MaxEnvelopeSize int64
-	LogLevel        string
+	// Stockage des boîtes aux lettres du relais : "postgres" (défaut,
+	// persistant) ou "memory" (miroir du Forwarder Rust, jetable).
+	RelayStore string
+	LogLevel   string
 }
 
 func env(key, fallback string) string {
@@ -32,6 +35,7 @@ func Load() Config {
 		DevOTP:          env("DRING_DEV_OTP", "000000"),
 		EnvelopeTTL:     30 * 24 * time.Hour,
 		MaxEnvelopeSize: 256 * 1024,
+		RelayStore:      env("DRING_RELAY_STORE", "postgres"),
 		LogLevel:        env("DRING_LOG_LEVEL", "info"),
 	}
 }
