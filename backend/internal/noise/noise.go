@@ -207,6 +207,15 @@ func staticKeypair(priv []byte) (keypair, error) {
 	return kp, nil
 }
 
+// PublicKeyFromPrivate : clé publique X25519 depuis une clé privée brute.
+// Sert à exposer la clé statique du relais pour l'épinglage côté client.
+func PublicKeyFromPrivate(priv []byte) ([]byte, error) {
+	if len(priv) != 32 {
+		return nil, fmt.Errorf("noise: clé privée : 32 octets attendus")
+	}
+	return curve25519.X25519(priv, curve25519.Basepoint)
+}
+
 // HandshakeState : état du handshake XX (initiateur ou répondeur).
 type HandshakeState struct {
 	ss        symmetricState
