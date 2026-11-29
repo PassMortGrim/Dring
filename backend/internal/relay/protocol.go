@@ -14,21 +14,21 @@ var (
 // HandleMessage traite un message du protocole (0x10 Put, 0x11 Fetch) et
 // renvoie la réponse binaire à écrire. ok=false signale un message invalide :
 // l'appelant doit alors fermer la connexion, comme le relais Rust.
-func HandleMessage(fwd *Forwarder, msg []byte, now uint64) (resp []byte, ok bool) {
-	if len(msg) == 0 || fwd == nil {
+func HandleMessage(store Store, msg []byte, now uint64) (resp []byte, ok bool) {
+	if len(msg) == 0 || store == nil {
 		return nil, false
 	}
 	switch msg[0] {
 	case RelayPut:
-		return handlePut(fwd, msg)
+		return handlePut(store, msg)
 	case RelayFetch:
-		return handleFetch(fwd, msg, now)
+		return handleFetch(store, msg, now)
 	default:
 		return nil, false
 	}
 }
 
-func handlePut(fwd *Forwarder, msg []byte) ([]byte, bool) {
+func handlePut(store Store, msg []byte) ([]byte, bool) {
 	if len(msg) < 5 {
 		return nil, false
 	}
@@ -41,19 +41,19 @@ func handlePut(fwd *Forwarder, msg []byte) ([]byte, bool) {
 		return nil, false
 	}
 	envelope.SealSender()
-	if fwd.Accept(envelope) {
+	if store.Accept(envelope) {
 		return ackAccepted, true
 	}
 	return ackRefused, true
 }
 
-func handleFetch(fwd *Forwarder, msg []byte, now uint64) ([]byte, bool) {
+func handleFetch(store Store, msg []byte, now uint64) ([]byte, bool) {
 	if len(msg) != 1+IdentityLen {
 		return nil, false
 	}
 	var recipient [IdentityLen]byte
 	copy(recipient[:], msg[1:])
-	envelopes := fwd.Flush(recipient)
+	envelopes := store.Flush(recipient)
 
 	// Ne livre que ce qui n'a pas expiré pendant l'attente (le client
 	// revérifie de toute façon : défense en profondeur).

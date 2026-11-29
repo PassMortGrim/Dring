@@ -14,15 +14,14 @@ import (
 const QuotaParDefaut = 100
 
 // Register branche le relais sur /ws/relay et démarre la purge périodique
-// des enveloppes expirées (TTL applicatif / RGPD).
-func Register(app *fiber.App, log *slog.Logger) {
-	fwd := NewForwarder(QuotaParDefaut)
-
+// des enveloppes expirées (TTL applicatif / RGPD). Le store (mémoire ou
+// PostgreSQL) est injecté par le serveur selon la configuration.
+func Register(app *fiber.App, log *slog.Logger, store Store) {
 	go func() {
 		ticker := time.NewTicker(10 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			if n := fwd.PurgeExpired(uint64(time.Now().Unix())); n > 0 {
+			if n := store.PurgeExpired(uint64(time.Now().Unix())); n > 0 {
 				log.Debug("purge relais", "expirees", n)
 			}
 		}
@@ -39,7 +38,7 @@ func Register(app *fiber.App, log *slog.Logger) {
 			if msgType != websocket.BinaryMessage {
 				continue // texte : ignoré, la connexion reste ouverte
 			}
-			resp, ok := HandleMessage(fwd, msg, uint64(time.Now().Unix()))
+			resp, ok := HandleMessage(store, msg, uint64(time.Now().Unix()))
 			if !ok {
 				// Message invalide : le relais Rust coupe aussi la connexion.
 				return nil
