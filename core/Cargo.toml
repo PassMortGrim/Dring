@@ -1,0 +1,17 @@
+[package]
+name = "dring-core"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0"
+description = "Moteur Rust de Dring : identités, chiffrement E2EE, ratchet, transports"
+repository = "https://github.com/PassMortGrim/Dring"
+
+[dependencies]
+aes-gcm = "0.10"
+ed25519-dalek = "2"
+hkdf = "0.12"
+hmac = "0.12"
+rand_core = { version = "0.6", features = ["getrandom"] }
+sha2 = "0.10"
+thiserror = "1"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
