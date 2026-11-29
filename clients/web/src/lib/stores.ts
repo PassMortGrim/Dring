@@ -13,6 +13,8 @@ function persisted<T extends string>(key: string, initial: T) {
 
 export const theme = persisted<Theme>('dring-theme', 'dring');
 export const mode = persisted<Mode>('dring-mode', 'system');
+// Adresse du relais store-and-forward (protocole 0x10-0x12). wss:// en production.
+export const relayUrl = persisted<string>('dring-relay-url', 'ws://127.0.0.1:3000/ws/relay');
 
 /** Applique le mode au document : clair, sombre, ou suit le système. */
 export function applyMode(m: Mode) {
