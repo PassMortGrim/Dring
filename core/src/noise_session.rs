@@ -177,6 +177,15 @@ impl NoiseSession {
     pub fn remote_identity(&self) -> [u8; 32] {
         self.remote_identity
     }
+
+    /// Clé statique publique du pair : l'épinglage côté client (relais
+    /// auto-hébergé) détecte toute substitution de clé.
+    pub fn remote_static(&self) -> [u8; 32] {
+        self.state
+            .get_remote_static()
+            .and_then(|k| <[u8; 32]>::try_from(k).ok())
+            .unwrap_or([0u8; 32])
+    }
 }
 
 fn build_handshake(dh_secret: &[u8; 32]) -> snow::Builder<'static> {

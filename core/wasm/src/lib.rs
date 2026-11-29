@@ -369,6 +369,13 @@ pub fn noise_authenticate(handle: u32, ciphertext: String) -> Result<String, JsE
     })
 }
 
+/// Clé statique publique du pair (hex) : à comparer à la clé épinglée
+/// du relais (anti-MITM persistant).
+#[wasm_bindgen]
+pub fn noise_remote_static(handle: u32) -> Result<String, JsError> {
+    with_noise_session(handle, |s| Ok(hex(&s.remote_static())))
+}
+
 /// Identité Ed25519 du pair (hex), établie par `noise_authenticate`.
 #[wasm_bindgen]
 pub fn noise_remote_identity(handle: u32) -> Result<String, JsError> {
