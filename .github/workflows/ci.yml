@@ -1,4 +1,4 @@
-# Intégration continue Dring : backend Go, moteur Rust (natif + WASM), docs.
+# Intégration continue Dring : backend Go, moteur Rust (natif + WASM), client web, docs.
 # (Le README cible une CI auto-hébergée Gitea + Woodpecker à terme ;
 # GitHub Actions sert de CI de référence en attendant.)
 name: CI
@@ -66,6 +66,21 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Vérifier le binding WASM (client web)
         run: cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown
+
+  client:
+    name: Client Web (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install
+        working-directory: clients/web
+        run: npm install
+      - name: Build
+        working-directory: clients/web
+        run: npm run build
 
   docs:
     name: Cohérence docs
