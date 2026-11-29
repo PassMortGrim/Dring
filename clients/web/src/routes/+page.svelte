@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import QRCode from 'qrcode';
   import { THEMES, THEME_LABELS, type Mode } from '$lib/themes';
-  import { applyMode, mode, peerId, relayUrl, remotePeerId, signalBase, theme } from '$lib/stores';
+  import { applyMode, mode, peerId, relayPubkey, relayUrl, remotePeerId, signalBase, theme } from '$lib/stores';
   import { createDemoBridge } from '$lib/bridge/demo';
   import { createWasmBridge } from '$lib/bridge/wasm';
   import type { DringBridge, EngineHandle, IdentityBundleJson, PendingMessage } from '$lib/bridge/types';
@@ -24,6 +24,13 @@
     bundle: IdentityBundleJson;
   }
 
+  /** Copie de synchro inter-appareils (texte JSON transporté par le moteur). */
+  interface SyncPayload {
+    thread: string;
+    text: string;
+    dir: 'in' | 'out';
+  }
+
   const HISTORY_LIMIT = 500;
 
   let bridge: DringBridge | null = null;
@@ -40,6 +47,11 @@
   let contacts: SavedContact[] = [];
   let history: HistoryEntry[] = [];
   let restored = false;
+
+  // Appareils liés (synchro multi-appareils chiffrée).
+  let devices: SavedContact[] = [];
+  let devicePayload = '';
+  let deviceBundle: IdentityBundleJson | null = null;
 
   // QR de mon bundle public.
   let qrDataUrl = '';
@@ -65,17 +77,59 @@
 
   /** Fil visible : messages du contact actif, dans l'ordre. */
   $: thread = history
-    .filter((m) => m.peer === activeContact || m.sender === activeContact)
+    .filter((m) => m.peer === activeContact)
     .sort((a, b) => a.id - b.id);
+
+  /** Détecte une copie de synchro inter-appareils dans un texte reçu. */
+  function parseSyncText(text: string): SyncPayload | null {
+    if (!text.startsWith('{')) return null;
+    try {
+      const parsed = JSON.parse(text) as Partial<SyncPayload>;
+      if (
+        typeof parsed.thread === 'string' &&
+        typeof parsed.text === 'string' &&
+        (parsed.dir === 'in' || parsed.dir === 'out')
+      ) {
+        return parsed as SyncPayload;
+      }
+    } catch {
+      // pas une copie de synchro
+    }
+    return null;
+  }
+
+  /** Copie un message vers les autres appareils liés (E2EE, engine.send). */
+  function mirrorToDevices(text: string, threadPeer: string, dir: 'in' | 'out') {
+    if (!bridge || !engine || devices.length === 0) return;
+    const payload: SyncPayload = { thread: threadPeer, text, dir };
+    for (const device of devices) {
+      if (device.bundle.identity === myIdentity) continue;
+      try {
+        bridge.send(engine, device.bundle.identity, JSON.stringify(payload));
+      } catch {
+        // appareil injoignable : l'outbox réessaiera
+      }
+    }
+  }
 
   function mergePending() {
     if (!bridge || !engine) return;
     const known = new Set(history.map((m) => m.sender + ':' + m.id));
     const fresh: HistoryEntry[] = [];
     for (const m of bridge.pending(engine)) {
-      if (!known.has(m.sender + ':' + m.id)) {
-        fresh.push({ id: m.id, sender: m.sender, peer: m.sender, text: m.text });
+      if (known.has(m.sender + ':' + m.id)) continue;
+      const sync = parseSyncText(m.text);
+      if (!sync && m.sender !== myIdentity) {
+        // Message d'un contact : copie chiffrée vers les autres appareils.
+        mirrorToDevices(m.text, m.sender, 'in');
       }
+      fresh.push(
+        sync
+          ? sync.dir === 'out'
+            ? { id: m.id, sender: myIdentity, peer: sync.thread, text: sync.text }
+            : { id: m.id, sender: sync.thread, peer: sync.thread, text: sync.text }
+          : { id: m.id, sender: m.sender, peer: m.sender, text: m.text }
+      );
     }
     if (fresh.length > 0) {
       history = [...history, ...fresh].slice(-HISTORY_LIMIT);
@@ -111,7 +165,7 @@
 
     myIdentity = bridge.myIdentity(engine);
 
-    // Contacts persistés.
+    // Contacts et appareils persistés.
     const savedContacts = (await kvGet<SavedContact[]>('contacts')) ?? [];
     for (const c of savedContacts) {
       try {
@@ -123,6 +177,14 @@
     }
     if (bridge.kind === 'demo' && bridge.botIdentity && contacts.length === 0) {
       contacts.push({ label: 'Assistant (démo)', bundle: { identity: bridge.botIdentity(engine), dhStatic: '', signature: '' } });
+    }
+    devices = (await kvGet<SavedContact[]>('devices')) ?? [];
+    for (const d of devices) {
+      try {
+        bridge.addContact(engine, d.bundle.identity, d.bundle.dhStatic, d.bundle.signature);
+      } catch {
+        // appareil invalide : ignoré
+      }
     }
 
     history = (await kvGet<HistoryEntry[]>('history')) ?? [];
@@ -189,6 +251,29 @@
       contactIdentity = contactDh = contactSig = pastePayload = '';
     } catch (e) {
       contactError = 'Bundle invalide : ' + (e as Error).message;
+    }
+  }
+
+  // ---- Appareils liés (synchro multi-appareils) ----------------------------
+
+  function onDevicePaste() {
+    deviceBundle = devicePayload.trim() ? parseBundlePayload(devicePayload) : null;
+    if (devicePayload.trim() && !deviceBundle) {
+      contactError = 'Appareil : payload dring:v1 attendu.';
+    }
+  }
+
+  function addDevice() {
+    contactError = '';
+    if (!bridge || !engine || !deviceBundle) return;
+    try {
+      bridge.addContact(engine, deviceBundle.identity, deviceBundle.dhStatic, deviceBundle.signature);
+      devices = [...devices, { label: shortHex(deviceBundle.identity), bundle: deviceBundle }];
+      void kvSet('devices', devices);
+      devicePayload = '';
+      deviceBundle = null;
+    } catch (e) {
+      contactError = 'Appareil invalide : ' + (e as Error).message;
     }
   }
 
@@ -267,7 +352,7 @@
     if (!bridge || !engine || bridge.kind !== 'wasm') return;
     stopPolling();
     relay?.disconnect();
-    relay = new RelayClient($relayUrl.trim());
+    relay = new RelayClient($relayUrl.trim(), $relayPubkey.trim());
     relay.onStatus = (s) => {
       relayStatus = s;
     };
@@ -361,6 +446,8 @@
       }
       history = [...history, { id: sentId, sender: myIdentity, peer: activeContact, text }].slice(-HISTORY_LIMIT);
       void kvSet('history', history);
+      // Synchro multi-appareils : copie chiffrée vers les appareils liés.
+      mirrorToDevices(text, activeContact, 'out');
       // Réponses asynchrones (démo) et poussée immédiate sur les transports.
       setTimeout(refresh, 800);
       setTimeout(refresh, 2000);
@@ -435,9 +522,36 @@
     </section>
 
     <section>
+      <h2>Mes appareils (synchro)</h2>
+      {#if bridge?.kind === 'wasm'}
+        <ul>
+          {#each devices as device (device.bundle.identity)}
+            <li><span class="badge">{device.label}</span></li>
+          {/each}
+        </ul>
+        <details>
+          <summary>Lier un appareil (son bundle)</summary>
+          <input
+            placeholder="Coller le bundle dring:v1:…"
+            bind:value={devicePayload}
+            on:input={onDevicePaste}
+          />
+          <button on:click={addDevice}>Lier</button>
+        </details>
+        <p class="muted-note">
+          Chaque appareil lié reçoit une copie chiffrée de vos messages
+          (Double Ratchet vers sa propre clé) : vos fils se retrouvent partout.
+        </p>
+      {:else}
+        <p class="muted-note">Requiert le moteur WASM compilé.</p>
+      {/if}
+    </section>
+
+    <section>
       <h2>Relais (messagerie distante)</h2>
       {#if bridge?.kind === 'wasm'}
         <input bind:value={$relayUrl} placeholder="wss://relais.exemple/ws/relay" />
+        <input bind:value={$relayPubkey} placeholder="Clé du relais épinglée (hex 64, optionnel)" />
         <div class="relay-row">
           {#if relayStatus === 'connected'}
             <button on:click={disconnectRelay}>Déconnecter</button>
@@ -445,14 +559,14 @@
             <button on:click={connectRelay}>Connecter</button>
           {/if}
           <span class="badge" class:wasm={relayStatus === 'connected'}>
-            {relayLabels[relayStatus]}{relay && relay.encrypted ? ' · Noise' : ''}
+            {relayLabels[relayStatus]}{relay && relay.encrypted ? ' · Noise' : ''}{relay && relay.pinnedVerified ? ' · épinglé' : ''}
           </span>
         </div>
         <p class="muted-note">
           Store-and-forward : le relais range vos enveloppes chiffrées et les
-          remet au destinataire. Canal Noise XX avec pseudonyme éphémère, puis
-          Double Ratchet : il ne peut rien lire ni vous identifier. wss:// en
-          production.
+          remet au destinataire. Canal Noise XX avec pseudonyme éphémère ;
+          collez la clé du relais (GET /ws/relay/pubkey) pour l'épingler.
+          wss:// en production.
         </p>
       {:else}
         <p class="muted-note">
