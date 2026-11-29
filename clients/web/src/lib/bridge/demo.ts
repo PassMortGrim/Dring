@@ -87,6 +87,10 @@ export function createDemoBridge(): DringBridge {
 
     markSent() {},
 
-    markFailed() {}
+    markFailed() {},
+
+    engineSecrets() {
+      return null; // démo : pas de clés à persister
+    }
   };
 }

@@ -1,16 +1,22 @@
-// Transport WebSocket vers un relais Dring (protocole 0x10-0x12).
+// Transport WebSocket vers un relais Dring, chiffré par Noise XX.
 //
 // Un message binaire WebSocket = un message du protocole, identique à
-// core/src/relay.rs :
-//   0x10 Put   : [0x10][len u32 BE][enveloppe]   -> ack [0x01|0x00]
-//   0x11 Fetch : [0x11][identité 32]             -> [0x12][count u32]([len u32][enveloppe])*
-//
-// Le relais ne peut rien lire : enveloppes chiffrées de bout en bout,
-// expéditeur scellé (sealed sender).
+// core/src/relay.rs côté serveur Go :
+//   - mode clair (repli, historique) : 0x10/0x11 directs ;
+//   - mode Noise : premier message [0x20][msg1], puis trames de handshake
+//     nues, puis trames chiffrées dont la première charge déchiffrée est la
+//     liaison d'identité. Le client présente un pseudonyme éphémère (une
+//     identité par connexion) : le relais vérifie la signature anti-MITM
+//     sans rien apprendre de l'identité réelle (sealed sender préservé).
+//   - Le contenu est de toute façon chiffré de bout en bout (Double
+//     Ratchet) : Noise protège ici les métadonnées de protocole et le flux.
+
+import { loadWasmBindings } from './noise';
 
 const RELAY_PUT = 0x10;
 const RELAY_FETCH = 0x11;
 const RELAY_DELIVER = 0x12;
+const FRAME_NOISE = 0x20;
 
 export type RelayStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -44,6 +50,8 @@ export class RelayClient {
   private ws: WebSocket | null = null;
   private pending: PendingRequest | null = null;
   private statusValue: RelayStatus = 'disconnected';
+  private noiseSession: number | null = null;
+  private noiseWasm: any = null;
 
   /** Callback de changement d'état (branché par l'interface). */
   onStatus?: (status: RelayStatus) => void;
@@ -54,35 +62,47 @@ export class RelayClient {
     return this.statusValue;
   }
 
+  /** true si le canal vers le relais est chiffré par Noise XX. */
+  get encrypted(): boolean {
+    return this.noiseSession !== null;
+  }
+
   private setStatus(status: RelayStatus) {
     this.statusValue = status;
     this.onStatus?.(status);
   }
 
-  connect(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.setStatus('connecting');
-      const ws = new WebSocket(this.url);
-      ws.binaryType = 'arraybuffer';
-      this.ws = ws;
-      ws.onopen = () => {
-        this.setStatus('connected');
-        resolve();
-      };
+  async connect(): Promise<void> {
+    this.setStatus('connecting');
+    const ws = new WebSocket(this.url);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve();
       ws.onerror = () => {
         this.setStatus('error');
         reject(new Error('connexion au relais impossible'));
       };
-      ws.onclose = () => {
-        if (this.statusValue !== 'error') this.setStatus('disconnected');
-      };
-      ws.onmessage = (ev: MessageEvent) => {
-        const data = new Uint8Array(ev.data as ArrayBuffer);
-        const waiter = this.pending;
-        this.pending = null;
-        waiter?.resolve(data);
-      };
     });
+    ws.onclose = () => {
+      if (this.statusValue !== 'error') this.setStatus('disconnected');
+    };
+    ws.onmessage = (ev: MessageEvent) => {
+      const data = new Uint8Array(ev.data as ArrayBuffer);
+      const waiter = this.pending;
+      this.pending = null;
+      waiter?.resolve(data);
+    };
+
+    // Handshake Noise XX si le moteur WASM est compilé ; sinon TLS seul.
+    try {
+      const wasm = await loadWasmBindings();
+      if (wasm) await this.noiseHandshake(wasm);
+    } catch {
+      this.noiseSession = null;
+      this.noiseWasm = null;
+    }
+    this.setStatus('connected');
   }
 
   disconnect() {
@@ -94,6 +114,8 @@ export class RelayClient {
     const waiter = this.pending;
     this.pending = null;
     waiter?.reject(new Error('relais déconnecté'));
+    this.noiseSession = null;
+    this.noiseWasm = null;
     this.setStatus('disconnected');
   }
 
@@ -101,11 +123,9 @@ export class RelayClient {
     return this.ws?.readyState === WebSocket.OPEN;
   }
 
-  /** Requête/réponse : un message à la fois (le protocole est strictement aller-retour). */
-  private async request(msg: Uint8Array, timeoutMs = 5000): Promise<Uint8Array> {
-    if (!this.isOpen || !this.ws) throw new Error('relais déconnecté');
-    if (this.pending) throw new Error('requête relais déjà en cours');
-    const response = new Promise<Uint8Array>((resolve, reject) => {
+  /** Lit la prochaine trame (handshake ou réponse). */
+  private readRaw(timeoutMs = 5000): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => {
       this.pending = { resolve, reject };
       setTimeout(() => {
         if (this.pending) {
@@ -114,8 +134,46 @@ export class RelayClient {
         }
       }, timeoutMs);
     });
-    this.ws.send(msg);
-    return response;
+  }
+
+  /**
+   * Handshake Noise XX côté initiateur : msg1 (e) -> msg2 (e,ee,s,es) ->
+   * msg3 (s,se) -> session -> charge d'identité chiffrée.
+   */
+  private async noiseHandshake(wasm: any) {
+    const identity = JSON.parse(wasm.noise_new_identity()) as {
+      identitySecret: string;
+      dhSecret: string;
+    };
+    const hs = wasm.noise_initiator(identity.identitySecret, identity.dhSecret);
+    const msg1: string | null = wasm.noise_next_write(hs);
+    if (msg1) this.ws!.send(hexToBytes(FRAME_NOISE.toString(16).padStart(2, '0') + msg1));
+    const msg2 = await this.readRaw();
+    wasm.noise_read(hs, bytesToHex(msg2));
+    const msg3: string | null = wasm.noise_next_write(hs);
+    if (msg3) this.ws!.send(hexToBytes(msg3));
+    this.noiseSession = wasm.noise_into_session(hs);
+    this.noiseWasm = wasm;
+    // Liaison d'identité : le relais vérifie la signature avant le protocole.
+    const payload = wasm.noise_identity_payload(this.noiseSession);
+    const ciphertext = wasm.noise_encrypt(this.noiseSession, payload);
+    this.ws!.send(hexToBytes(ciphertext));
+  }
+
+  /** Échange requête/réponse, chiffré si le canal Noise est établi. */
+  private async exchange(msg: Uint8Array): Promise<Uint8Array> {
+    if (!this.isOpen || !this.ws) throw new Error('relais déconnecté');
+    if (this.pending) throw new Error('requête relais déjà en cours');
+    let frame = msg;
+    if (this.noiseSession !== null && this.noiseWasm) {
+      frame = hexToBytes(this.noiseWasm.noise_encrypt(this.noiseSession, bytesToHex(msg)));
+    }
+    this.ws.send(frame);
+    const resp = await this.readRaw();
+    if (this.noiseSession !== null && this.noiseWasm) {
+      return hexToBytes(this.noiseWasm.noise_decrypt(this.noiseSession, bytesToHex(resp)));
+    }
+    return resp;
   }
 
   /** Dépose une enveloppe (hex) ; true si le relais l'accepte. */
@@ -125,7 +183,7 @@ export class RelayClient {
     msg[0] = RELAY_PUT;
     new DataView(msg.buffer).setUint32(1, envelope.length, false);
     msg.set(envelope, 5);
-    const ack = await this.request(msg);
+    const ack = await this.exchange(msg);
     return ack.length === 1 && ack[0] === 1;
   }
 
@@ -136,7 +194,7 @@ export class RelayClient {
     const msg = new Uint8Array(33);
     msg[0] = RELAY_FETCH;
     msg.set(identity, 1);
-    const resp = await this.request(msg);
+    const resp = await this.exchange(msg);
     if (resp.length < 5 || resp[0] !== RELAY_DELIVER) throw new Error('réponse relais invalide');
     const view = new DataView(resp.buffer, resp.byteOffset, resp.byteLength);
     const count = view.getUint32(1, false);

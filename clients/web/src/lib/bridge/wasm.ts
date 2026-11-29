@@ -73,6 +73,18 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
 
     markFailed(handle, id) {
       wasm.engine_mark_failed(handle.id, id);
+    },
+
+    engineSecrets(handle) {
+      return {
+        identitySecret: wasm.engine_identity_secret(handle.id),
+        dhSecret: wasm.engine_dh_secret(handle.id)
+      };
+    },
+
+    restoreEngine(identitySecret: string, dhSecret: string): EngineHandle | null {
+      const info = JSON.parse(wasm.engine_restore(identitySecret, dhSecret)) as { handle: number };
+      return { id: info.handle };
     }
   };
 

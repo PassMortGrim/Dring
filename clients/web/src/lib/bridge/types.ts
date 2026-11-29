@@ -18,6 +18,12 @@ export interface IdentityBundleJson {
   signature: string;
 }
 
+/** Secrets de clés du moteur, à persister côté client uniquement. */
+export interface EngineSecrets {
+  identitySecret: string;
+  dhSecret: string;
+}
+
 export interface DringBridge {
   readonly kind: 'wasm' | 'demo';
   createEngine(): EngineHandle;
@@ -36,4 +42,8 @@ export interface DringBridge {
   due(handle: EngineHandle): string[];
   markSent(handle: EngineHandle, id: number): void;
   markFailed(handle: EngineHandle, id: number): void;
+  /** Secrets de clés à persister (IndexedDB) ; null en mode démo. */
+  engineSecrets?(handle: EngineHandle): EngineSecrets | null;
+  /** Restaure un moteur depuis des clés persistées ; null si indisponible. */
+  restoreEngine?(identitySecret: string, dhSecret: string): EngineHandle | null;
 }
