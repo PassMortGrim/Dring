@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
+use dring_core::crypto::keys;
 use dring_core::engine::{DringEngine, IdentityBundle};
+use dring_core::noise_session::{NoiseHandshake, NoiseSession};
 use dring_core::sync::envelope::Envelope;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -190,4 +192,153 @@ pub fn engine_mark_failed(handle: u32, id: u64) -> bool {
         Ok(true)
     })
     .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
+// Canal Noise XX piloté par l'hôte : le client web établit un canal chiffré
+// mutuellement authentifié au-dessus de n'importe quel transport message
+// (WebRTC DataChannel, WebSocket...). Le handshake et la liaison d'identité
+// Ed25519 suivent core/src/noise_session.rs (mêmes paramètres que le canal
+// natif de transport/channel.rs).
+// ---------------------------------------------------------------------------
+
+static NOISE_HS: Mutex<HashMap<u32, NoiseHandshake>> = Mutex::new(HashMap::new());
+static NOISE_SESSIONS: Mutex<HashMap<u32, NoiseSession>> = Mutex::new(HashMap::new());
+static NEXT_NOISE: AtomicU32 = AtomicU32::new(1);
+
+fn with_noise_hs<T>(
+    handle: u32,
+    f: impl FnOnce(&mut NoiseHandshake) -> Result<T, JsError>,
+) -> Result<T, JsError> {
+    let mut hs = NOISE_HS.lock().map_err(|_| JsError::new("handshakes corrompus"))?;
+    f(hs.get_mut(&handle).ok_or_else(|| JsError::new("handle de handshake inconnu"))?)
+}
+
+fn with_noise_session<T>(
+    handle: u32,
+    f: impl FnOnce(&mut NoiseSession) -> Result<T, JsError>,
+) -> Result<T, JsError> {
+    let mut sessions = NOISE_SESSIONS.lock().map_err(|_| JsError::new("sessions corrompues"))?;
+    f(sessions.get_mut(&handle).ok_or_else(|| JsError::new("handle de session inconnu"))?)
+}
+
+/// Génère une identité de canal : Ed25519 (liaison) + X25519 (statique Noise).
+/// L'hôte persiste les secrets s'il veut retrouver le même canal.
+#[wasm_bindgen]
+pub fn noise_new_identity() -> String {
+    let identity = keys::IdentityKeyPair::generate();
+    let dh = keys::DhKeyPair::generate();
+    json!({
+        "identity": hex(&identity.public_bytes()),
+        "identitySecret": hex(&identity.secret_bytes()),
+        "dhPublic": hex(&dh.public_bytes()),
+        "dhSecret": hex(&dh.secret_bytes()),
+    })
+    .to_string()
+}
+
+/// Démarre un handshake Noise XX en tant qu'initiateur ; renvoie un handle.
+#[wasm_bindgen]
+pub fn noise_initiator(identity_secret: String, dh_secret: String) -> Result<u32, JsError> {
+    let identity = keys::IdentityKeyPair::from_secret(unhex32(&identity_secret)?);
+    let dh_secret = unhex32(&dh_secret)?;
+    let handshake = NoiseHandshake::initiator(identity, dh_secret).map_err(|e| JsError::new(&e.to_string()))?;
+    let handle = NEXT_NOISE.fetch_add(1, Ordering::SeqCst);
+    NOISE_HS.lock().map_err(|_| JsError::new("handshakes corrompus"))?.insert(handle, handshake);
+    Ok(handle)
+}
+
+/// Démarre un handshake Noise XX en tant que répondeur ; renvoie un handle.
+#[wasm_bindgen]
+pub fn noise_responder(identity_secret: String, dh_secret: String) -> Result<u32, JsError> {
+    let identity = keys::IdentityKeyPair::from_secret(unhex32(&identity_secret)?);
+    let dh_secret = unhex32(&dh_secret)?;
+    let handshake = NoiseHandshake::responder(identity, dh_secret).map_err(|e| JsError::new(&e.to_string()))?;
+    let handle = NEXT_NOISE.fetch_add(1, Ordering::SeqCst);
+    NOISE_HS.lock().map_err(|_| JsError::new("handshakes corrompus"))?.insert(handle, handshake);
+    Ok(handle)
+}
+
+/// Prochain message de handshake à transmettre, ou null s'il faut lire.
+#[wasm_bindgen]
+pub fn noise_next_write(handle: u32) -> Result<Option<String>, JsError> {
+    with_noise_hs(handle, |hs| {
+        Ok(hs.next_write().map_err(|e| JsError::new(&e.to_string()))?.map(|m| hex(&m)))
+    })
+}
+
+/// Consomme un message de handshake reçu du pair.
+#[wasm_bindgen]
+pub fn noise_read(handle: u32, message: String) -> Result<(), JsError> {
+    let message = unhex(&message)?;
+    with_noise_hs(handle, |hs| hs.read(&message).map_err(|e| JsError::new(&e.to_string())))
+}
+
+/// true quand les trois messages XX ont circulé.
+#[wasm_bindgen]
+pub fn noise_finished(handle: u32) -> bool {
+    NOISE_HS
+        .lock()
+        .map(|hs| hs.get(&handle).map(|h| h.finished()).unwrap_or(false))
+        .unwrap_or(false)
+}
+
+/// Bascule le handshake terminé en session de transport ; renvoie le handle
+/// de session. Le handle de handshake est consommé.
+#[wasm_bindgen]
+pub fn noise_into_session(handle: u32) -> Result<u32, JsError> {
+    let handshake = NOISE_HS
+        .lock()
+        .map_err(|_| JsError::new("handshakes corrompus"))?
+        .remove(&handle)
+        .ok_or_else(|| JsError::new("handle de handshake inconnu"))?;
+    let session = handshake.into_session().map_err(|e| JsError::new(&e.to_string()))?;
+    let session_handle = NEXT_NOISE.fetch_add(1, Ordering::SeqCst);
+    NOISE_SESSIONS
+        .lock()
+        .map_err(|_| JsError::new("sessions corrompues"))?
+        .insert(session_handle, session);
+    Ok(session_handle)
+}
+
+/// Chiffre un message vers le pair (mode transport).
+#[wasm_bindgen]
+pub fn noise_encrypt(handle: u32, plaintext: String) -> Result<String, JsError> {
+    with_noise_session(handle, |s| {
+        Ok(hex(&s.encrypt(plaintext.as_bytes()).map_err(|e| JsError::new(&e.to_string()))?))
+    })
+}
+
+/// Déchiffre un message du pair (mode transport).
+#[wasm_bindgen]
+pub fn noise_decrypt(handle: u32, ciphertext: String) -> Result<String, JsError> {
+    let ciphertext = unhex(&ciphertext)?;
+    with_noise_session(handle, |s| {
+        let plain = s.decrypt(&ciphertext).map_err(|e| JsError::new(&e.to_string()))?;
+        String::from_utf8(plain)
+            .map(|text| text.trim_end_matches('\0').to_string())
+            .map_err(|_| JsError::new("message non textuel"))
+    })
+}
+
+/// Charge d'identité locale (hex) : à chiffrer puis envoyer dans le canal.
+#[wasm_bindgen]
+pub fn noise_identity_payload(handle: u32) -> Result<String, JsError> {
+    with_noise_session(handle, |s| Ok(hex(&s.identity_payload())))
+}
+
+/// Déchiffre et vérifie la charge d'identité du pair ; renvoie son identité
+/// Ed25519 (hex). Échoue si la liaison Ed25519 <-> Noise est invalide.
+#[wasm_bindgen]
+pub fn noise_authenticate(handle: u32, ciphertext: String) -> Result<String, JsError> {
+    let ciphertext = unhex(&ciphertext)?;
+    with_noise_session(handle, |s| {
+        Ok(hex(&s.authenticate(&ciphertext).map_err(|e| JsError::new(&e.to_string()))?))
+    })
+}
+
+/// Identité Ed25519 du pair (hex), établie par `noise_authenticate`.
+#[wasm_bindgen]
+pub fn noise_remote_identity(handle: u32) -> Result<String, JsError> {
+    with_noise_session(handle, |s| Ok(hex(&s.remote_identity())))
 }
