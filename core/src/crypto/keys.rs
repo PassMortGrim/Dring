@@ -1,13 +1,14 @@
 //! Identités et échanges de clés.
 //!
 //! - Ed25519 : identités et signatures (clés d'identité, clés d'appareil).
-//! - X25519 (Curve25519) : accord de clé Diffie-Hellman (X3DH, ratchet).
+//! - X25519 (Curve25519) : accord de clé Diffie-Hellman (X3DH, ratchet, Noise).
 
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 use rand_core::OsRng;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 /// Paire de clés d'identité (Ed25519). La clé privée ne quitte jamais l'appareil.
+#[derive(Clone)]
 pub struct IdentityKeyPair {
     signing: SigningKey,
 }
@@ -39,7 +40,7 @@ impl IdentityKeyPair {
     }
 }
 
-/// Paire de clés Diffie-Hellman (X25519), utilisée par X3DH et le ratchet.
+/// Paire de clés Diffie-Hellman (X25519), utilisée par X3DH, le ratchet et Noise.
 #[derive(Clone)]
 pub struct DhKeyPair {
     secret: StaticSecret,
@@ -52,6 +53,11 @@ impl DhKeyPair {
 
     pub fn public_bytes(&self) -> [u8; 32] {
         PublicKey::from(&self.secret).to_bytes()
+    }
+
+    /// Clé privée brute (utilisée comme clé statique Noise).
+    pub fn secret_bytes(&self) -> [u8; 32] {
+        self.secret.to_bytes()
     }
 
     /// Diffie-Hellman avec la clé publique distante.
