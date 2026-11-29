@@ -166,7 +166,7 @@ Dring/
 ├── docs/                     # Conception, modèle de menace, DPIA, transports
 ├── core/                     # Moteur Rust
 │   ├── crypto/               # Ed25519, X25519, AES-256-GCM, SHA-256, Double Ratchet
-│   ├── transport/            # libp2p, Tor (arti), Bluetooth LE, Wi-Fi Direct, LoRa
+│   ├── transport/            # Noise XX (TCP), Tor SOCKS5/onion, découverte LAN, mesh LoRa
 │   └── sync/                 # Store-and-forward asynchrone, synchronisation multi-appareils
 ├── backend/                  # Serveur Go auto-hébergeable (Fiber)
 │   ├── cmd/server/           # Point d'entrée
@@ -413,7 +413,7 @@ Dring/
 ├── docs/                     # Design, threat model, DPIA, transports
 ├── core/                     # Rust engine
 │   ├── crypto/               # Ed25519, X25519, AES-256-GCM, SHA-256, Double Ratchet
-│   ├── transport/            # libp2p, Tor (arti), Bluetooth LE, Wi-Fi Direct, LoRa
+│   ├── transport/            # Noise XX (TCP), Tor SOCKS5/onion, LAN discovery, Meshtastic chunks
 │   └── sync/                 # Asynchronous store-and-forward, multi-device sync
 ├── backend/                  # Self-hostable Go server (Fiber)
 │   ├── cmd/server/           # Entry point
