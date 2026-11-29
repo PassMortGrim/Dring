@@ -21,6 +21,7 @@ src/
 │   ├── themes.ts            # Liste des thèmes et modes
 │   ├── stores.ts            # Stores persistants (thème, mode, relais)
 │   ├── qr.ts                # Bundle public ↔ payload QR (dring:v1:…)
+│   ├── storage.ts           # Persistance locale IndexedDB (repli localStorage)
 │   ├── transport/
 │   │   ├── relay.ts         # Transport WebSocket relais (0x10-0x12)
 │   │   ├── noise.ts         # Canal Noise XX piloté par l'hôte (bindings WASM)
@@ -96,6 +97,19 @@ Par défaut, le STUN public Google est utilisé pour traverser les NAT ;
 retirez-le pour un usage strictement local (LAN) si les métadonnées vous
 préoccupent.
 
+## Relais chiffré (Noise XX) et persistance locale
+
+Depuis cette version :
+
+- **Le relais WebSocket est chiffré par Noise XX** (moteur WASM requis) :
+  le client présente un pseudonyme éphémère par connexion, le relais vérifie
+  la signature Ed25519 (anti-MITM) sans rien apprendre de l'identité réelle,
+  puis tout le flux 0x10-0x12 passe chiffré. Le badge affiche `· Noise`.
+- **Persistance locale via IndexedDB** (repli localStorage) : clés privées
+  du moteur (identité Ed25519 + X25519, jamais transmises au serveur),
+  contacts, historique (500 derniers messages). L'identité et les contacts
+  survivent au rechargement.
+
 ## Développement
 
 ```bash
@@ -125,3 +139,5 @@ l'anonymat, servez-le en onion service Tor (voir `deploy/tor/`).
   reste garanti par le Double Ratchet dans tous les cas.
 - Le scan QR nécessite un navigateur avec `BarcodeDetector` ; sinon, copier/
   coller le bundle.
+- L'historique est local au navigateur (500 messages) ; la synchronisation
+  multi-appareils passe par les relais, pas par un historique partagé.
