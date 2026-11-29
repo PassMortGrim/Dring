@@ -1,4 +1,4 @@
-# Intégration continue Dring : backend Go et moteur Rust.
+# Intégration continue Dring : backend Go, moteur Rust (natif + WASM), docs.
 # (Le README cible une CI auto-hébergée Gitea + Woodpecker à terme ;
 # GitHub Actions sert de CI de référence en attendant.)
 name: CI
@@ -44,7 +44,7 @@ jobs:
         run: go build ./...
 
   core:
-    name: Moteur Rust
+    name: Moteur Rust (natif)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +55,17 @@ jobs:
       - name: Clippy
         working-directory: core
         run: cargo clippy --all-features -- -D warnings
+
+  wasm:
+    name: Moteur Rust (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Vérifier le binding WASM (client web)
+        run: cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown
 
   docs:
     name: Cohérence docs
