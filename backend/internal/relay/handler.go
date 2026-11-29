@@ -13,15 +13,14 @@ package relay
 
 import (
 	"crypto/ed25519"
+	"encoding/hex"
 	"log/slog"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/websocket/v2"
 
-	"encoding/hex"
-
-	"github.com/PassMortGrim/Dring/backend/internal/noise"
+		"github.com/PassMortGrim/Dring/backend/internal/noise"
 )
 
 // QuotaParDefaut : enveloppes en attente max par destinataire (parité avec

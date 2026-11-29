@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -25,8 +26,6 @@ import (
 	"github.com/PassMortGrim/Dring/backend/internal/message"
 	"github.com/PassMortGrim/Dring/backend/internal/moderation"
 	"github.com/PassMortGrim/Dring/backend/internal/purge"
-"encoding/hex"
-
 	"github.com/PassMortGrim/Dring/backend/internal/relay"
 	"github.com/PassMortGrim/Dring/backend/pkg/logger"
 )
