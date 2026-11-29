@@ -17,7 +17,10 @@ type Config struct {
 	// Stockage des boîtes aux lettres du relais : "postgres" (défaut,
 	// persistant) ou "memory" (miroir du Forwarder Rust, jetable).
 	RelayStore string
-	LogLevel   string
+	// Clé statique Noise X25519 du relais (hex 64). Persistée, elle permet
+	// l'épinglage côté client ; vide = clé éphémère par démarrage.
+	RelayNoiseSecret string
+	LogLevel         string
 }
 
 func env(key, fallback string) string {
@@ -36,6 +39,7 @@ func Load() Config {
 		EnvelopeTTL:     30 * 24 * time.Hour,
 		MaxEnvelopeSize: 256 * 1024,
 		RelayStore:      env("DRING_RELAY_STORE", "postgres"),
+		RelayNoiseSecret: env("DRING_RELAY_NOISE_SECRET", ""),
 		LogLevel:        env("DRING_LOG_LEVEL", "info"),
 	}
 }
