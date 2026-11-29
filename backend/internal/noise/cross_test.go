@@ -38,7 +38,6 @@ func TestCrossNoise(t *testing.T) {
 	}
 	defer func() {
 		_ = stdin.Close()
-		_, _ = cmd.Process.Wait()
 		_ = cmd.Wait()
 	}()
 
