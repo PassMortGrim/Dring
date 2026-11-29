@@ -19,6 +19,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/websocket/v2"
 
+	"encoding/hex"
+
 	"github.com/PassMortGrim/Dring/backend/internal/noise"
 )
 
@@ -35,7 +37,29 @@ const identityMsgLen = 96
 // Register branche le relais sur /ws/relay et démarre la purge périodique
 // des enveloppes expirées (TTL applicatif / RGPD). Le store (mémoire ou
 // PostgreSQL) est injecté par le serveur selon la configuration.
-func Register(app *fiber.App, log *slog.Logger, store Store) {
+func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte) {
+	// Clé statique Noise du relais : persistée si DRING_RELAY_NOISE_SECRET
+	// est défini (épinglage client possible), sinon éphémère par démarrage.
+	var noiseStaticPriv []byte
+	var noisePublicKey []byte
+	if len(noiseStatic) == 32 {
+		noiseStaticPriv = noiseStatic
+		if pk, err := noise.PublicKeyFromPrivate(noiseStatic); err == nil {
+			noisePublicKey = pk
+		}
+		log.Info("relais : clé Noise statique chargée (épinglage client disponible)")
+	} else {
+		log.Warn("relais : clé Noise éphémère (définissez DRING_RELAY_NOISE_SECRET pour l'épinglage)")
+	}
+
+	// Clé publique du relais, à épingler côté client (anti-MITM persistant).
+	app.Get("/ws/relay/pubkey", func(c *fiber.Ctx) error {
+		if noisePublicKey == nil {
+			return c.JSON(fiber.Map{"publicKey": ""})
+		}
+		return c.JSON(fiber.Map{"publicKey": hex.EncodeToString(noisePublicKey)})
+	})
+
 	go func() {
 		ticker := time.NewTicker(10 * time.Minute)
 		defer ticker.Stop()
@@ -69,7 +93,11 @@ func Register(app *fiber.App, log *slog.Logger, store Store) {
 			if first {
 				first = false
 				if len(msg) > 0 && msg[0] == FrameNoise {
-					handshake, err = noise.NewResponder()
+					if noiseStaticPriv != nil {
+						handshake, err = noise.NewResponderWithStatic(noiseStaticPriv)
+					} else {
+						handshake, err = noise.NewResponder()
+					}
 					if err != nil {
 						return nil
 					}
