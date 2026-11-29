@@ -56,7 +56,12 @@ export class RelayClient {
   /** Callback de changement d'état (branché par l'interface). */
   onStatus?: (status: RelayStatus) => void;
 
-  constructor(public url: string) {}
+  /** Clé statique X25519 épinglée du relais (hex 64), optionnelle. */
+  private pinnedKey: string;
+
+  constructor(public url: string, pinnedKey = '') {
+    this.pinnedKey = pinnedKey.trim();
+  }
 
   get status(): RelayStatus {
     return this.statusValue;
@@ -65,6 +70,11 @@ export class RelayClient {
   /** true si le canal vers le relais est chiffré par Noise XX. */
   get encrypted(): boolean {
     return this.noiseSession !== null;
+  }
+
+  /** true si la clé du relais correspond à la clé épinglée. */
+  get pinnedVerified(): boolean {
+    return this.noiseSession !== null && this.pinnedKey.length > 0;
   }
 
   private setStatus(status: RelayStatus) {
@@ -95,12 +105,18 @@ export class RelayClient {
     };
 
     // Handshake Noise XX si le moteur WASM est compilé ; sinon TLS seul.
+    const wasmAvailable = (await loadWasmBindings()) !== null;
+    if (!wasmAvailable && this.pinnedKey) {
+      throw new Error('épinglage exigé mais moteur WASM non compilé');
+    }
     try {
       const wasm = await loadWasmBindings();
       if (wasm) await this.noiseHandshake(wasm);
-    } catch {
+    } catch (e) {
       this.noiseSession = null;
       this.noiseWasm = null;
+      // Clé épinglée : aucun repli en clair, la connexion est refusée.
+      if (this.pinnedKey) throw e;
     }
     this.setStatus('connected');
   }
@@ -154,6 +170,15 @@ export class RelayClient {
     if (msg3) this.ws!.send(hexToBytes(msg3));
     this.noiseSession = wasm.noise_into_session(hs);
     this.noiseWasm = wasm;
+    // Épinglage : la clé statique du relais doit correspondre exactement.
+    if (this.pinnedKey) {
+      const remote = wasm.noise_remote_static(this.noiseSession).toLowerCase();
+      if (remote !== this.pinnedKey.toLowerCase()) {
+        this.noiseSession = null;
+        this.noiseWasm = null;
+        throw new Error('clé du relais différente de celle épinglée (MITM ?)');
+      }
+    }
     // Liaison d'identité : le relais vérifie la signature avant le protocole.
     const payload = wasm.noise_identity_payload(this.noiseSession);
     const ciphertext = wasm.noise_encrypt(this.noiseSession, payload);

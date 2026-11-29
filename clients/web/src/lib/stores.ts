@@ -15,6 +15,9 @@ export const theme = persisted<Theme>('dring-theme', 'dring');
 export const mode = persisted<Mode>('dring-mode', 'system');
 // Adresse du relais store-and-forward (protocole 0x10-0x12). wss:// en production.
 export const relayUrl = persisted<string>('dring-relay-url', 'ws://127.0.0.1:3000/ws/relay');
+// Clé statique X25519 épinglée du relais (hex 64, optionnel) : anti-MITM
+// persistant. Récupérable sur GET /ws/relay/pubkey du relais.
+export const relayPubkey = persisted<string>('dring-relay-pubkey', '');
 // Signalisation WebRTC : base du serveur d'appels (/ws/call/:peerID).
 export const signalBase = persisted<string>('dring-signal-base', 'ws://127.0.0.1:3000');
 // Identifiants de pair P2P (rôle d'offre déterminé par comparaison).
