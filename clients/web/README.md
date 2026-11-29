@@ -25,7 +25,8 @@ src/
 │   ├── transport/
 │   │   ├── relay.ts         # Transport WebSocket relais (0x10-0x12)
 │   │   ├── noise.ts         # Canal Noise XX piloté par l'hôte (bindings WASM)
-│   │   └── webrtc.ts        # Transport P2P WebRTC (DataChannel direct)
+│   │   ├── webrtc.ts        # Transport P2P WebRTC (DataChannel direct)
+│   │   └── ble.ts           # Transport BLE Web Bluetooth (sans Internet)
 │   ├── bridge/
 │   │   ├── types.ts         # Contrat du pont UI ↔ moteur
 │   │   ├── wasm.ts          # Pont réel vers le moteur WASM (E2EE réel)
@@ -97,6 +98,21 @@ Par défaut, le STUN public Google est utilisé pour traverser les NAT ;
 retirez-le pour un usage strictement local (LAN) si les métadonnées vous
 préoccupent.
 
+## BLE (Web Bluetooth, sans Internet)
+
+Le navigateur parle directement aux appareils Dring en Bluetooth LE
+(service GATT `8e6b0001-2a3d-4c5e-8f60-1a2b-3c4d-5e6f`, écriture
+`…0002`, notifications `…0003`) : aucune installation, le navigateur
+fait central GATT. Le cadrage de tranches est identique au moteur natif
+(`core/src/ble.rs`) : en-tête 8 octets (id, total, index), tranches de
+`MTU - 3 - 8` octets, réassemblage tolérant au désordre et borné.
+
+Le MTU est négocié : l'appareil publie son MTU ATT préféré sur la
+caractéristique `8e6b0004-…` (u16 little-endian) ; sans elle, repli
+conservateur à 185 octets. Web Bluetooth exige un navigateur compatible
+(Chrome, Edge, Android) et un contexte sécurisé (HTTPS ou localhost) ;
+l'appareil est choisi via la boîte de dialogue du navigateur.
+
 ## Relais chiffré (Noise XX) et persistance locale
 
 Depuis cette version :
@@ -129,8 +145,14 @@ même mécanisme que les contacts). Chaque appareil lié :
 - affiche ces copies dans le bon fil, du bon côté (copie JSON
   `{thread, text, dir}` transportée dans le message chiffré).
 
-Les copies transitent par les mêmes transports (relais, P2P) que les
+Les copies transitent par les mêmes transports (relais, P2P, BLE) que les
 messages normaux ; le serveur ne voit rien de lisible.
+
+**Pas de doublon** : chaque copie sortante porte un identifiant et chaque
+copie entrante est dédupliquée par son contenu ; une copie déjà vue ou déjà
+reçue directement du contact est ignorée, même si plusieurs appareils la
+relaient. Cas limite assumé : deux copies entrantes strictement identiques
+reçues l'une après l'autre ne comptent que pour une bulle.
 
 ## Développement
 
@@ -151,8 +173,11 @@ l'anonymat, servez-le en onion service Tor (voir `deploy/tor/`).
 
 ## Limites actuelles (honnêtes)
 
-- BLE et LoRa restent à brancher ; le client passe aujourd'hui par le
-  relais WebSocket (store-and-forward) ou le P2P WebRTC.
+- BLE : disponible côté client via Web Bluetooth (Chrome, Edge, Android,
+  HTTPS) et côté moteur natif (btleplug) ; à valider sur matériel réel.
+  LoRa : encodage protobuf Meshtastic implémenté côté core
+  (`core/src/meshtastic.rs`, passerelle TCP longueur-préfixée) ; à tester
+  sur matériel réel.
 - Le mode démonstration n'utilise **aucun** chiffrement : il sert uniquement
   à l'interface.
 - Sur le relais WebSocket, la confidentialité du transport repose sur TLS

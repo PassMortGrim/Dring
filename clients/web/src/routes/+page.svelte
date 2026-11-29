@@ -8,6 +8,7 @@
   import type { DringBridge, EngineHandle, IdentityBundleJson, PendingMessage } from '$lib/bridge/types';
   import { RelayClient, envelopeIdFromHex, type RelayStatus } from '$lib/transport/relay';
   import { P2PClient, type P2pStatus } from '$lib/transport/webrtc';
+  import { BleClient, bleSupported, type BleStatus } from '$lib/transport/ble';
   import { bundleToPayload, parseBundlePayload } from '$lib/qr';
   import { kvGet, kvSet } from '$lib/storage';
 
@@ -29,9 +30,13 @@
     thread: string;
     text: string;
     dir: 'in' | 'out';
+    /** Identifiant de copie (messages sortants) pour la déduplication. */
+    id?: string;
   }
 
   const HISTORY_LIMIT = 500;
+  /** Nombre de clés de déduplication de copies de synchro mémorisées. */
+  const SYNC_SEEN_LIMIT = 200;
 
   let bridge: DringBridge | null = null;
   let engine: EngineHandle | null = null;
@@ -46,6 +51,9 @@
   let pastePayload = '';
   let contacts: SavedContact[] = [];
   let history: HistoryEntry[] = [];
+  // Copies de synchro déjà traitées (plusieurs appareils peuvent relayer
+  // la même copie) : déduplication persistée.
+  let seenSync: string[] = [];
   let restored = false;
 
   // Appareils liés (synchro multi-appareils chiffrée).
@@ -67,6 +75,12 @@
   let p2pStatus: P2pStatus = 'disconnected';
   let p2pTimer: ReturnType<typeof setInterval> | null = null;
   let p2pNoise = false;
+
+  // Transport BLE (Web Bluetooth, sans Internet ni installation).
+  let ble: BleClient | null = null;
+  let bleStatus: BleStatus = 'disconnected';
+  let bleTimer: ReturnType<typeof setInterval> | null = null;
+  let bleMtu = 0;
 
   // Scan de QR (API BarcodeDetector, Chrome/Edge/Android).
   let scanning = false;
@@ -98,10 +112,25 @@
     return null;
   }
 
+  /** Clé de déduplication d'une copie de synchro : identifiant de copie
+   * (messages sortants) ou contenu (messages entrants relayés). */
+  function syncKey(sync: SyncPayload): string {
+    return sync.dir === 'out' && sync.id
+      ? 'out:' + sync.id
+      : sync.dir + ':' + sync.thread + ':' + sync.text;
+  }
+
+  function rememberSync(key: string) {
+    seenSync = [...seenSync.filter((k) => k !== key), key].slice(-SYNC_SEEN_LIMIT);
+    void kvSet('sync-seen', seenSync);
+  }
+
   /** Copie un message vers les autres appareils liés (E2EE, engine.send). */
-  function mirrorToDevices(text: string, threadPeer: string, dir: 'in' | 'out') {
+  function mirrorToDevices(text: string, threadPeer: string, dir: 'in' | 'out', copyId?: string) {
     if (!bridge || !engine || devices.length === 0) return;
-    const payload: SyncPayload = { thread: threadPeer, text, dir };
+    const payload: SyncPayload = copyId
+      ? { thread: threadPeer, text, dir, id: copyId }
+      : { thread: threadPeer, text, dir };
     for (const device of devices) {
       if (device.bundle.identity === myIdentity) continue;
       try {
@@ -119,7 +148,19 @@
     for (const m of bridge.pending(engine)) {
       if (known.has(m.sender + ':' + m.id)) continue;
       const sync = parseSyncText(m.text);
-      if (!sync && m.sender !== myIdentity) {
+      if (sync) {
+        // Copie de synchro : déduplication (plusieurs appareils relaient
+        // la même copie, ou le contact écrit déjà à chaque appareil).
+        const key = syncKey(sync);
+        if (seenSync.includes(key)) continue;
+        if (
+          sync.dir === 'in' &&
+          history.some((h) => h.sender === sync.thread && h.text === sync.text)
+        ) {
+          continue;
+        }
+        rememberSync(key);
+      } else if (m.sender !== myIdentity) {
         // Message d'un contact : copie chiffrée vers les autres appareils.
         mirrorToDevices(m.text, m.sender, 'in');
       }
@@ -188,6 +229,7 @@
     }
 
     history = (await kvGet<HistoryEntry[]>('history')) ?? [];
+    seenSync = (await kvGet<string[]>('sync-seen')) ?? [];
     activeContact = contacts[0]?.bundle.identity ?? '';
     if (!$peerId) peerId.set(crypto.randomUUID());
 
@@ -206,8 +248,10 @@
     stopScan();
     stopPolling();
     stopP2pPolling();
+    stopBlePolling();
     relay?.disconnect();
     p2p?.disconnect();
+    ble?.disconnect();
   });
 
   function setMode(m: Mode) {
@@ -430,6 +474,64 @@
     p2pNoise = false;
   }
 
+  // ---- Transport BLE : Web Bluetooth, sans Internet -------------------------
+
+  const bleLabels: Record<BleStatus, string> = {
+    unsupported: 'Non supporté',
+    disconnected: 'Déconnecté',
+    connecting: 'Connexion…',
+    connected: 'BLE connecté',
+    error: 'BLE en échec'
+  };
+
+  function stopBlePolling() {
+    if (bleTimer) clearInterval(bleTimer);
+    bleTimer = null;
+  }
+
+  /** Pousser les envois dûs par le lien GATT (livraison locale). */
+  async function syncBle() {
+    if (!bridge || !engine || !ble || ble.status !== 'connected') return;
+    for (const hex of bridge.due(engine)) {
+      if (ble.sendEnvelope(hex)) {
+        bridge.markSent(engine, envelopeIdFromHex(hex));
+      }
+    }
+    refresh();
+  }
+
+  async function connectBle() {
+    if (!bridge || !engine || bridge.kind !== 'wasm') return;
+    stopBlePolling();
+    ble?.disconnect();
+    ble = new BleClient();
+    ble.onStatus = (s) => {
+      bleStatus = s;
+    };
+    ble.onEnvelope = (hex) => {
+      if (!bridge || !engine) return;
+      try {
+        bridge.receive(engine, hex);
+        refresh();
+      } catch {
+        // enveloppe invalide ou pas pour nous : ignorée
+      }
+    };
+    try {
+      await ble.connect();
+      bleMtu = ble.mtu;
+      bleTimer = setInterval(syncBle, 2000);
+    } catch (e) {
+      contactError = 'BLE impossible : ' + (e as Error).message;
+    }
+  }
+
+  function disconnectBle() {
+    stopBlePolling();
+    ble?.disconnect();
+    bleStatus = 'disconnected';
+  }
+
   function send() {
     if (!bridge || !engine || !draft.trim() || !activeContact) return;
     const text = draft.trim();
@@ -446,8 +548,9 @@
       }
       history = [...history, { id: sentId, sender: myIdentity, peer: activeContact, text }].slice(-HISTORY_LIMIT);
       void kvSet('history', history);
-      // Synchro multi-appareils : copie chiffrée vers les appareils liés.
-      mirrorToDevices(text, activeContact, 'out');
+      // Synchro multi-appareils : copie chiffrée vers les appareils liés
+      // (identifiant de copie pour la déduplication).
+      mirrorToDevices(text, activeContact, 'out', 'out-' + sentId);
       // Réponses asynchrones (démo) et poussée immédiate sur les transports.
       setTimeout(refresh, 800);
       setTimeout(refresh, 2000);
@@ -599,6 +702,36 @@
         </p>
       {:else}
         <p class="muted-note">Requiert le moteur WASM compilé.</p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>BLE (sans Internet)</h2>
+      {#if bleSupported()}
+        {#if bridge?.kind === 'wasm'}
+          <div class="relay-row">
+            {#if bleStatus === 'connected'}
+              <button on:click={disconnectBle}>Déconnecter</button>
+            {:else}
+              <button on:click={connectBle}>Choisir un appareil</button>
+            {/if}
+            <span class="badge" class:wasm={bleStatus === 'connected'}>
+              {bleLabels[bleStatus]}{bleStatus === 'connected' ? ' · MTU ' + bleMtu : ''}
+            </span>
+          </div>
+          <p class="muted-note">
+            Le navigateur devient central GATT : aucune installation. Même
+            cadrage de tranches que le moteur natif ; MTU négocié via la
+            caractéristique dédiée de l'appareil (repli 185 octets).
+          </p>
+        {:else}
+          <p class="muted-note">Requiert le moteur WASM compilé.</p>
+        {/if}
+      {:else}
+        <p class="muted-note">
+          Web Bluetooth indisponible : navigateur non compatible (Chrome,
+          Edge, Android requis) ou contexte non sécurisé (HTTPS requis).
+        </p>
       {/if}
     </section>
 
