@@ -1,0 +1,17 @@
+# Configuration Tor onion service pour un serveur Dring auto-hébergé.
+#
+# Objectif : le serveur n'a besoin d'aucune adresse IP publique ni de DNS.
+# Les clients se connectent exclusivement via l'adresse .onion (mode anonyme).
+#
+# Lancement (conteneur ou paquet tor) :
+#   tor -f deploy/tor/torrc
+#
+# L'adresse .onion est générée dans le répertoire HiddenServiceDir.
+
+SocksPort 0
+
+HiddenServiceDir /var/lib/tor/dring/
+HiddenServicePort 443 127.0.0.1:8080
+
+# Journalisation minimale
+Log notice file /var/lib/tor/dring/notice.log

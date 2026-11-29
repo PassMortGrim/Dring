@@ -1,0 +1,138 @@
+# Stack de développement local pour Dring.
+#
+# Usage :
+#   docker compose -f deploy/docker/docker-compose.dev.yml up -d
+#   docker compose -f deploy/docker/docker-compose.dev.yml down -v
+#
+# IMPORTANT : configuration UNIQUEMENT pour le développement local.
+# En production, tous les secrets sont gérés par OpenBao.
+
+version: "3.9"
+
+services:
+  # PostgreSQL 16 - base de données principale
+  postgres:
+    image: postgres:16-alpine
+    container_name: dring-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dring
+      POSTGRES_USER: dring
+      POSTGRES_PASSWORD: dring_dev_password_change_in_prod
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dring -d dring"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - dring-network
+
+  # Valkey 7 - cache et sessions (fork OSS de Redis, évite la licence SSPL)
+  valkey:
+    image: valkey/valkey:7-alpine
+    container_name: dring-valkey
+    restart: unless-stopped
+    command: >
+      valkey-server
+      --save 60 1
+      --loglevel warning
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - dring-network
+
+  # NATS JetStream - files de livraison asynchrone (store-and-forward)
+  nats:
+    image: nats:2.10-alpine
+    container_name: dring-nats
+    restart: unless-stopped
+    command: >
+      -js
+      -m 8222
+      --store_dir /data
+      --max_payload 1MB
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - dring-network
+
+  # MinIO - stockage objet des blobs chiffrés (production : MinIO cluster ou OVH)
+  minio:
+    image: minio/minio:latest
+    container_name: dring-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: dring_minio_dev
+      MINIO_ROOT_PASSWORD: dring_minio_dev_secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - dring-network
+
+  # Loki - agrégation de logs (sans données personnelles)
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: dring-loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - dring-network
+
+  # Grafana - supervision
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: dring-grafana
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    ports:
+      - "3000:3000"
+    depends_on:
+      - loki
+    networks:
+      - dring-network
+
+volumes:
+  postgres_data:
+  valkey_data:
+  nats_data:
+  minio_data:
+
+networks:
+  dring-network:
+    driver: bridge
