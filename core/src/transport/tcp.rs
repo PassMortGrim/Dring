@@ -58,7 +58,7 @@ mod tests {
         let server_dh = keys::DhKeyPair::generate();
         let server_id = keys::IdentityKeyPair::generate();
         let server_pub = server_id.public_bytes();
-        let rx = serve(listener, server_dh, server_id).await.unwrap();
+        let mut rx = serve(listener, server_dh, server_id).await.unwrap();
 
         let client_dh = keys::DhKeyPair::generate();
         let client_id = keys::IdentityKeyPair::generate();

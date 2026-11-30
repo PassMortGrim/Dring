@@ -208,6 +208,7 @@ mod tests {
         let relay_dh = relay_dh.clone();
         let relay_id = relay_id.clone();
         let (relay_side, client_side) = tokio::io::duplex(65535);
+        let tx = tx.clone();
         tokio::spawn(async move {
             if let Ok(channel) = accept_channel(relay_side, &relay_dh, &relay_id).await {
                 let _ = tx.send(channel).await;

@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn rejects_forged_signed_prekey() {
         let mut alice = DringEngine::new();
-        let mut bob = DringEngine::new();
+        let bob = DringEngine::new();
         let mut bundle = bob.bundle();
         bundle.signed_prekey = [7u8; 32]; // SPK substituée, sans re-signature
         assert!(matches!(alice.add_contact(bundle), Err(EngineError::Authentication)));

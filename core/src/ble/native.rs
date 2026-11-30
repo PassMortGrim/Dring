@@ -42,7 +42,6 @@ pub struct BleCentralLink {
     runtime: tokio::runtime::Runtime,
     peripheral: Peripheral,
     write_char: Characteristic,
-    notify_char: Characteristic,
     negotiated: usize,
     notifications: Pin<Box<dyn Stream<Item = ValueNotification> + Send>>,
 }
@@ -55,10 +54,10 @@ impl BleCentralLink {
             .enable_all()
             .build()
             .map_err(|e| BleError::Adapter(e.to_string()))?;
-        let (peripheral, write_char, notify_char, advertised_mtu, notifications) =
+        let (peripheral, write_char, _, advertised_mtu, notifications) =
             runtime.block_on(Self::discover(timeout))?;
         let negotiated = super::negotiated_mtu(advertised_mtu, CONSERVATIVE_MTU);
-        Ok(Self { runtime, peripheral, write_char, notify_char, negotiated, notifications })
+        Ok(Self { runtime, peripheral, write_char, negotiated, notifications })
     }
 
     async fn discover(
