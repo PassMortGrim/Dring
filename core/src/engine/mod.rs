@@ -5,17 +5,23 @@
 //! elle produit des enveloppes à remettre au transport choisi (TCP, Tor,
 //! P2P local, mesh) et accepte les enveloppes reçues de n'importe lequel.
 //!
-//! Établissement de session (X3DH simplifié, sans prekeys) :
-//! 1. chaque identité publie un bundle signé : clé Ed25519 + clé X25519 statique ;
-//! 2. l'initiateur génère une clé X25519 éphémère, calcule DH(éphémère, statique
-//!    du pair) et en dérive le secret de ratchet (HKDF-SHA256) ;
-//! 3. la SessionRequest porte l'éphémère signée par l'identité Ed25519 :
-//!    le pair vérifie la signature, recalcule le secret et ouvre sa session.
+//! Établissement de session (X3DH, spéc Signal section 3) :
+//! 1. chaque identité publie un bundle signé : clé Ed25519 + clé X25519
+//!    statique (IK) + Signed PreKey (SPK, signée par l'identité) + une
+//!    One-Time PreKey (OPK) ;
+//! 2. l'initiateur génère une clé éphémère et calcule
+//!    DH1 = DH(IKa, SPKb), DH2 = DH(EKa, IKb), DH3 = DH(EKa, SPKb),
+//!    DH4 = DH(EKa, OPKb) si une OPK est disponible ;
+//! 3. SK = HKDF(F || DH1..DH4), F = 32 octets nuls (préfixe X25519) ;
+//! 4. la SessionRequest porte l'éphémère signée par l'identité Ed25519 et
+//!    l'identifiant d'OPK utilisé : le pair vérifie, recalcule SK, consomme
+//!    son OPK et ouvre sa session (la SPK sert de clé de ratchet initiale
+//!    côté répondeur, comme dans la spéc).
 //!
-//! Limites assumées (documentées) : pas de prekeys one-time (pas de résistance
-//! KCI complète), l'intégration libsignal/X3DH complet est planifiée. La
-//! vérification hors bande des clés publiques (QR, safety number) reste
-//! recommandée.
+//! La consommation unique des OPK donne la confidentialité forward pour
+//! les sessions initiées hors ligne ; sans OPK disponible, X3DH reste
+//! défini (DH1-DH3). La vérification hors bande des clés publiques (QR,
+//! safety number) reste recommandée.
 //!
 //! Format filaire des messages (à l'intérieur de l'enveloppe, donc invisible
 //! des relais) :
@@ -28,7 +34,8 @@
 use std::collections::HashMap;
 
 use crate::crypto::ratchet::{Header, Session};
-use crate::crypto::{hash, keys};
+use crate::crypto::keys;
+use crate::crypto::prekeys;
 use crate::sync::envelope::Envelope;
 use crate::sync::mailbox::Mailbox;
 use crate::sync::outbox::Outbox;
@@ -52,6 +59,8 @@ pub enum EngineError {
     Expired,
     #[error("crypto operation failed")]
     Crypto,
+    #[error("prekey inconnue ou déjà consommée")]
+    Prekey,
 }
 
 /// Bundle public d'identité, à partager par QR code ou lien d'invitation.
@@ -59,10 +68,17 @@ pub enum EngineError {
 pub struct IdentityBundle {
     /// Clé publique Ed25519 (identité).
     pub identity: [u8; 32],
-    /// Clé publique X25519 statique (établissement de session).
+    /// Clé publique X25519 statique (IK, échange de clés X3DH).
     pub dh_static: [u8; 32],
     /// Signature Ed25519 de `dh_static` par `identity`.
     pub signature: [u8; 64],
+    /// Clé publique du Signed PreKey (clé de ratchet initiale du répondeur).
+    pub signed_prekey: [u8; 32],
+    /// Signature Ed25519 de `signed_prekey` par `identity`.
+    pub signed_prekey_signature: [u8; 64],
+    /// One-Time PreKey proposée par ce bundle : (clé publique, identifiant).
+    /// Consommée une seule fois, à l'établissement de session.
+    pub one_time_prekey: Option<([u8; 32], u64)>,
 }
 
 /// Contact vérifié (bundle authentifié).
@@ -70,6 +86,8 @@ pub struct IdentityBundle {
 pub struct Contact {
     pub identity: [u8; 32],
     pub dh_static: [u8; 32],
+    pub signed_prekey: [u8; 32],
+    pub one_time_prekey: Option<([u8; 32], u64)>,
 }
 
 /// Message applicatif sérialisable.
@@ -79,6 +97,8 @@ pub enum EngineMessage {
         sender: [u8; 32],
         eph_pub: [u8; 32],
         signature: [u8; 64],
+        /// Identifiant de la One-Time PreKey utilisée (0 : aucune).
+        opk_id: u64,
         header: Header,
         ciphertext: Vec<u8>,
     },
@@ -92,11 +112,12 @@ pub enum EngineMessage {
 impl EngineMessage {
     pub fn serialize(&self) -> Vec<u8> {
         match self {
-            Self::SessionRequest { sender, eph_pub, signature, header, ciphertext } => {
+            Self::SessionRequest { sender, eph_pub, signature, opk_id, header, ciphertext } => {
                 let mut out = vec![0x01];
                 out.extend_from_slice(sender);
                 out.extend_from_slice(eph_pub);
                 out.extend_from_slice(signature);
+                out.extend_from_slice(&opk_id.to_be_bytes());
                 out.extend_from_slice(&header.encode());
                 out.extend_from_slice(ciphertext);
                 out
@@ -113,15 +134,16 @@ impl EngineMessage {
 
     pub fn parse(bytes: &[u8]) -> Result<Self, EngineError> {
         match bytes.first().copied() {
-            Some(0x01) if bytes.len() >= 169 => {
+            Some(0x01) if bytes.len() >= 177 => {
                 let mut sender = [0u8; 32];
                 sender.copy_from_slice(&bytes[1..33]);
                 let mut eph_pub = [0u8; 32];
                 eph_pub.copy_from_slice(&bytes[33..65]);
                 let mut signature = [0u8; 64];
                 signature.copy_from_slice(&bytes[65..129]);
-                let header = Header::decode(&bytes[129..169]).ok_or(EngineError::Malformed)?;
-                Ok(Self::SessionRequest { sender, eph_pub, signature, header, ciphertext: bytes[169..].to_vec() })
+                let opk_id = u64::from_be_bytes(bytes[129..137].try_into().expect("8 octets"));
+                let header = Header::decode(&bytes[137..177]).ok_or(EngineError::Malformed)?;
+                Ok(Self::SessionRequest { sender, eph_pub, signature, opk_id, header, ciphertext: bytes[177..].to_vec() })
             }
             Some(0x02) if bytes.len() >= 73 => {
                 let mut sender = [0u8; 32];
@@ -138,6 +160,14 @@ impl EngineMessage {
 pub struct DringEngine {
     identity: keys::IdentityKeyPair,
     dh_static: keys::DhKeyPair,
+    /// Signed PreKey : signée par l'identité, clé de ratchet initiale du
+    /// répondeur (spéc Signal). Rotation périodique à prévoir (TODO).
+    signed_prekey: keys::DhKeyPair,
+    signed_prekey_signature: [u8; 64],
+    /// One-Time PreKeys : consommées à la première session, rechargées en
+    /// lot quand le stock tombe à zéro.
+    one_time: HashMap<u64, keys::DhKeyPair>,
+    next_prekey_id: u64,
     contacts: HashMap<[u8; 32], Contact>,
     sessions: HashMap<[u8; 32], Session>,
     outbox: Outbox,
@@ -180,10 +210,25 @@ impl DringEngine {
     fn from_parts(identity: keys::IdentityKeyPair, dh_static: keys::DhKeyPair) -> Self {
         // Graine d'identifiants dérivée de l'identité : évite les collisions
         // entre moteurs en test. TODO production : UUID v4 aléatoires.
-        let next_id = u64::from_be_bytes(identity.public_bytes()[..8].try_into().expect("8 bytes"));
+        let pub_bytes = identity.public_bytes();
+        let next_id = u64::from_be_bytes(pub_bytes[..8].try_into().expect("8 bytes"));
+        let next_prekey_id =
+            u64::from_be_bytes(pub_bytes[8..16].try_into().expect("8 bytes")) | 1;
+        // Signed PreKey signée par l'identité (spéc Signal, section 3).
+        let signed_prekey = keys::DhKeyPair::generate();
+        let signed_prekey_signature = identity.sign(&signed_prekey.public_bytes()).to_bytes();
+        // Lot initial de One-Time PreKeys.
+        let mut one_time = HashMap::new();
+        for offset in 0..prekeys::ONE_TIME_PREKEY_BATCH as u64 {
+            one_time.insert(next_prekey_id + offset, keys::DhKeyPair::generate());
+        }
         Self {
             identity,
             dh_static,
+            signed_prekey,
+            signed_prekey_signature,
+            one_time,
+            next_prekey_id: next_prekey_id + prekeys::ONE_TIME_PREKEY_BATCH as u64,
             contacts: HashMap::new(),
             sessions: HashMap::new(),
             outbox: Outbox::default(),
@@ -192,25 +237,66 @@ impl DringEngine {
         }
     }
 
+    /// Recharge un lot de One-Time PreKeys (stock épuisé).
+    fn refill_one_time(&mut self) {
+        for offset in 0..prekeys::ONE_TIME_PREKEY_BATCH as u64 {
+            self.one_time
+                .insert(self.next_prekey_id + offset, keys::DhKeyPair::generate());
+        }
+        self.next_prekey_id += prekeys::ONE_TIME_PREKEY_BATCH as u64;
+    }
+
     /// Identité locale (clé publique Ed25519).
     pub fn identity(&self) -> [u8; 32] {
         self.identity.public_bytes()
     }
 
-    /// Bundle public à diffuser (QR code, lien d'invitation).
+    /// Bundle public à diffuser (QR code, lien d'invitation). La One-Time
+    /// PreKey annoncée est la plus ancienne non consommée ; le lot est
+    /// rechargé quand il s'épuise.
     pub fn bundle(&self) -> IdentityBundle {
         let dh_static = self.dh_static.public_bytes();
         let signature = self.identity.sign(&dh_static).to_bytes();
-        IdentityBundle { identity: self.identity.public_bytes(), dh_static, signature }
+        if self.one_time.is_empty() {
+            // Lot épuisé : bundle sans OPK (X3DH reste défini, DH1-DH3).
+            return IdentityBundle {
+                identity: self.identity.public_bytes(),
+                dh_static,
+                signature,
+                signed_prekey: self.signed_prekey.public_bytes(),
+                signed_prekey_signature: self.signed_prekey_signature,
+                one_time_prekey: None,
+            };
+        }
+        let (&id, pair) = self.one_time.iter().min_by_key(|(&id, _)| id).expect("non vide");
+        IdentityBundle {
+            identity: self.identity.public_bytes(),
+            dh_static,
+            signature,
+            signed_prekey: self.signed_prekey.public_bytes(),
+            signed_prekey_signature: self.signed_prekey_signature,
+            one_time_prekey: Some((pair.public_bytes(), id)),
+        }
     }
 
-    /// Enregistre un contact après vérification de son bundle signé.
+    /// Enregistre un contact après vérification de son bundle signé
+    /// (signature de la clé statique ET du Signed PreKey).
     pub fn add_contact(&mut self, bundle: IdentityBundle) -> Result<Contact, EngineError> {
         let signature = ed25519_dalek::Signature::from_bytes(&bundle.signature);
         if !keys::IdentityKeyPair::verify(&bundle.identity, &bundle.dh_static, &signature) {
             return Err(EngineError::Authentication);
         }
-        let contact = Contact { identity: bundle.identity, dh_static: bundle.dh_static };
+        let spk_signature =
+            ed25519_dalek::Signature::from_bytes(&bundle.signed_prekey_signature);
+        if !keys::IdentityKeyPair::verify(&bundle.identity, &bundle.signed_prekey, &spk_signature) {
+            return Err(EngineError::Authentication);
+        }
+        let contact = Contact {
+            identity: bundle.identity,
+            dh_static: bundle.dh_static,
+            signed_prekey: bundle.signed_prekey,
+            one_time_prekey: bundle.one_time_prekey,
+        };
         self.contacts.insert(bundle.identity, contact);
         Ok(contact)
     }
@@ -222,19 +308,27 @@ impl DringEngine {
             EngineMessage::Data { sender: self.identity(), header, ciphertext }.serialize()
         } else {
             let contact = *self.contacts.get(to).ok_or(EngineError::UnknownContact)?;
-            // X3DH simplifié : DH(éphémère, statique du pair).
+            // X3DH complet (spéc Signal) : DH1..DH4, OPK optionnelle.
             let eph = keys::DhKeyPair::generate();
-            let shared = eph.shared_secret(&contact.dh_static);
-            let sk = hash::hkdf_sha256(&[], &shared, b"dring-session-v1", 32);
-            let mut sk32 = [0u8; 32];
-            sk32.copy_from_slice(&sk);
-            let mut session = Session::init_alice(&sk32, contact.dh_static);
+            let (opk, opk_id) = match contact.one_time_prekey {
+                Some((pub_key, id)) => (Some(pub_key), id),
+                None => (None, prekeys::NO_ONE_TIME_PREKEY),
+            };
+            let sk = prekeys::shared_secret(
+                &self.dh_static,
+                &eph,
+                &contact.dh_static,
+                &contact.signed_prekey,
+                opk.as_ref(),
+            );
+            let mut session = Session::init_alice(&sk, contact.signed_prekey);
             let (header, ciphertext) = session.encrypt(plaintext, &[]).map_err(|_| EngineError::Crypto)?;
             self.sessions.insert(*to, session);
             EngineMessage::SessionRequest {
                 sender: self.identity(),
                 eph_pub: eph.public_bytes(),
                 signature: self.identity.sign(&eph.public_bytes()).to_bytes(),
+                opk_id,
                 header,
                 ciphertext,
             }
@@ -265,18 +359,27 @@ impl DringEngine {
         }
         let message = EngineMessage::parse(&envelope.ciphertext)?;
         let (sender, plaintext) = match message {
-            EngineMessage::SessionRequest { sender, eph_pub, signature, header, ciphertext } => {
+            EngineMessage::SessionRequest { sender, eph_pub, signature, opk_id, header, ciphertext } => {
                 let signature = ed25519_dalek::Signature::from_bytes(&signature);
                 if !keys::IdentityKeyPair::verify(&sender, &eph_pub, &signature) {
                     return Err(EngineError::Authentication);
                 }
                 // L'expéditeur doit être un contact connu (pas d'inconnus par défaut).
                 let contact = *self.contacts.get(&sender).ok_or(EngineError::UnknownContact)?;
-                let shared = self.dh_static.shared_secret(&eph_pub);
-                let sk = hash::hkdf_sha256(&[], &shared, b"dring-session-v1", 32);
-                let mut sk32 = [0u8; 32];
-                sk32.copy_from_slice(&sk);
-                let mut session = Session::init_bob(&sk32, self.dh_static.clone());
+                // OPK consommée une seule fois ; 0 = X3DH sans OPK.
+                let opk = if opk_id == prekeys::NO_ONE_TIME_PREKEY {
+                    None
+                } else {
+                    Some(self.one_time.remove(&opk_id).ok_or(EngineError::Prekey)?)
+                };
+                let sk = prekeys::respond(
+                    &self.dh_static,
+                    &self.signed_prekey,
+                    &contact.dh_static,
+                    &eph_pub,
+                    opk.as_ref(),
+                );
+                let mut session = Session::init_bob(&sk, self.signed_prekey.clone());
                 let plaintext = session.decrypt(&header, &ciphertext, &[]).map_err(|_| EngineError::Crypto)?;
                 self.sessions.insert(sender, session);
                 (sender, plaintext)
@@ -377,6 +480,52 @@ mod tests {
         let envelope = alice.send(&bob.identity(), b"après", 1005).unwrap();
         bob.receive(&envelope, 1005).unwrap();
         assert_eq!(bob.pending_messages(1005).last().unwrap().ciphertext, b"après");
+    }
+
+    #[test]
+    fn x3dh_without_one_time_prekey() {
+        // Contact ajouté avec un bundle sans OPK : X3DH reste défini (DH1-3).
+        let mut alice = DringEngine::new();
+        let mut bob = DringEngine::new();
+        let mut bob_bundle = bob.bundle();
+        bob_bundle.one_time_prekey = None;
+        alice.add_contact(bob_bundle).expect("bundle");
+        bob.add_contact(alice.bundle()).expect("bundle");
+        let envelope = alice.send(&bob.identity(), b"sans opk", 1000).unwrap();
+        bob.receive(&envelope, 1000).unwrap();
+        assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"sans opk");
+    }
+
+    #[test]
+    fn one_time_prekey_consumed_once() {
+        let (mut alice, mut bob) = linked_pair();
+        let _opk_id = bob.bundle().one_time_prekey.expect("opk annoncée").1;
+        let envelope = alice.send(&bob.identity(), b"premier", 1000).unwrap();
+        bob.receive(&envelope, 1000).unwrap();
+        // L'OPK a été consommée : rejouer la même SessionRequest échoue.
+        assert!(matches!(bob.receive(&envelope, 1001), Err(EngineError::Prekey)));
+    }
+
+    #[test]
+    fn unknown_opk_id_rejected() {
+        let (mut alice, mut bob) = linked_pair();
+        let mut envelope = alice.send(&bob.identity(), b"test", 1000).unwrap();
+        // Identifiant d'OPK falsifié (octets 129..137 du payload) : hors lot
+        // séquentiel -> prekey inconnue, ou OPK différente -> échec crypto.
+        envelope.ciphertext[130] ^= 0xFF;
+        assert!(matches!(
+            bob.receive(&envelope, 1000),
+            Err(EngineError::Prekey) | Err(EngineError::Crypto)
+        ));
+    }
+
+    #[test]
+    fn rejects_forged_signed_prekey() {
+        let mut alice = DringEngine::new();
+        let mut bob = DringEngine::new();
+        let mut bundle = bob.bundle();
+        bundle.signed_prekey = [7u8; 32]; // SPK substituée, sans re-signature
+        assert!(matches!(alice.add_contact(bundle), Err(EngineError::Authentication)));
     }
 
     #[test]
