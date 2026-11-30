@@ -52,12 +52,14 @@ fn main() {
         .local_private_key(&kp.private)
         .build_responder()
         .expect("handshake");
+    eprintln!("snow h0={}", hex_encode(hs.get_handshake_hash()));
     let mut buf = vec![0u8; 65535];
 
     // Message 1 (-> e).
     let m1_line = read_line();
     eprintln!("snow m1={}", m1_line);
     let m1 = hex_decode(&m1_line);
+    eprintln!("snow m1len={}", m1.len());
     hs.read_message(&m1, &mut buf).expect("message 1");
     eprintln!("snow h1={}", hex_encode(hs.get_handshake_hash()));
     // Message 2 (<- e, ee, s, es).
