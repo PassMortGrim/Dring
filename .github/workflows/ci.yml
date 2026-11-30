@@ -44,7 +44,26 @@ jobs:
         working-directory: backend
         env:
           DRING_DATABASE_URL: postgres://dring:dring_dev_password_change_in_prod@localhost:5432/dring?sslmode=disable
-        run: go test ./...
+        run: |
+          set -o pipefail
+          set +e
+          go test ./... 2>&1 | tee /tmp/test-go.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "::error::DIAGNOSTIC diag-go.log : échec, log sur la branche diagnostics-go"
+            tail -c 6000 /tmp/test-go.log | tr '\n' '~' | fold -w 800 | while IFS= read -r ligne; do
+              echo "::error::$ligne"
+            done
+            tail -c 8000 /tmp/test-go.log > "$GITHUB_WORKSPACE/diag-go.log"
+            cd "$GITHUB_WORKSPACE"
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics-go
+            git add -f diag-go.log
+            git commit -m "ci: diagnostic diag-go.log (auto)" || true
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git diagnostics-go || true
+          fi
+          exit $code
       - name: Build
         working-directory: backend
         run: go build ./...
@@ -64,18 +83,24 @@ jobs:
         working-directory: core
         run: |
           set -o pipefail
+          set +e
           cargo test --all-features 2>&1 | tee /tmp/test-core.log
           code=$?
           if [ $code -ne 0 ]; then
-            tail -c 4000 /tmp/test-core.log > diagnostics.log
+            echo "::error::DIAGNOSTIC diag-core.log : échec, log sur la branche diagnostics-core"
+            tail -c 6000 /tmp/test-core.log | tr '\n' '~' | fold -w 800 | while IFS= read -r ligne; do
+              echo "::error::$ligne"
+            done
+            tail -c 8000 /tmp/test-core.log > "$GITHUB_WORKSPACE/diag-core.log"
+            cd "$GITHUB_WORKSPACE"
             git config user.email "ci@dring.local"
             git config user.name "CI diagnostics"
-            git checkout -B diagnostics
-            git add diagnostics.log
-            git commit -m "ci: log de diagnostic (auto)"
-            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git diagnostics || true
-            exit $code
+            git checkout -B diagnostics-core
+            git add -f diag-core.log
+            git commit -m "ci: diagnostic diag-core.log (auto)" || true
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git diagnostics-core || true
           fi
+          exit $code
       - name: Clippy
         working-directory: core
         run: cargo clippy --all-features -- -D warnings
@@ -97,18 +122,24 @@ jobs:
       - name: Vérifier le binding WASM (client web)
         run: |
           set -o pipefail
+          set +e
           cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown 2>&1 | tee /tmp/check-wasm.log
           code=$?
           if [ $code -ne 0 ]; then
-            tail -c 4000 /tmp/check-wasm.log > diagnostics.log
+            echo "::error::DIAGNOSTIC diag-wasm.log : échec, log sur la branche diagnostics-wasm"
+            tail -c 6000 /tmp/check-wasm.log | tr '\n' '~' | fold -w 800 | while IFS= read -r ligne; do
+              echo "::error::$ligne"
+            done
+            tail -c 8000 /tmp/check-wasm.log > "$GITHUB_WORKSPACE/diag-wasm.log"
+            cd "$GITHUB_WORKSPACE"
             git config user.email "ci@dring.local"
             git config user.name "CI diagnostics"
-            git checkout -B diagnostics
-            git add diagnostics.log
-            git commit -m "ci: log de diagnostic (auto)"
-            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git diagnostics || true
-            exit $code
+            git checkout -B diagnostics-wasm
+            git add -f diag-wasm.log
+            git commit -m "ci: diagnostic diag-wasm.log (auto)" || true
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git diagnostics-wasm || true
           fi
+          exit $code
 
   client:
     name: Client Web (build)
