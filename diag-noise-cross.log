@@ -1,0 +1,19 @@
+=== RUN   TestCrossNoise
+    cross_test.go:69: go h0=4e6f6973655f58585f32353531395f436861436861506f6c795f534841323536
+    cross_test.go:76: go m1=d6427bf0368bddca8b2f2e389a39b9111d0d63ae134cbc5e4db746d7478f2b66 h1=092bce27f46f179cb9e1957026342465b3e4f82f9ab3e84aff5a3ab2ebf00d20
+snow h0=f3d15e6108ed9556171207baa58f97d29a13c6be40595166066e2e0958dc002d
+snow m1=d6427bf0368bddca8b2f2e389a39b9111d0d63ae134cbc5e4db746d7478f2b66
+snow m1len=32
+snow h1=4b12e33b49dcda268c707cd2b65dded016725fecde01dfa644322ba60a931d49
+snow m2=337ec01d05215ae077e254499e4bfeb520396361434da26e294b5e7e6ca7e95c8d0ca511b9c1be45fc4f533c2afbae76a94620bf5ba8b47bc212104cbca6889c74a486f62ed1441bbe6d26b4e3fd397c38c4b8ecf927151971548a0e349afc2e
+    cross_test.go:81: go m2=337ec01d05215ae077e254499e4bfeb520396361434da26e294b5e7e6ca7e95c8d0ca511b9c1be45fc4f533c2afbae76a94620bf5ba8b47bc212104cbca6889c74a486f62ed1441bbe6d26b4e3fd397c38c4b8ecf927151971548a0e349afc2e
+    cross_test.go:84: go h2=756989106812dd7533d7898562f739875262dbfa23f54fb295bebd3943e9a8ed
+    cross_test.go:85: message 2 : noise: déchiffrement échoué
+
+thread 'main' (5861) panicked at examples/noise_interop.rs:71:36:
+message 3: Input
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--- FAIL: TestCrossNoise (0.00s)
+FAIL
+FAIL	github.com/PassMortGrim/Dring/backend/internal/noise	0.005s
+FAIL
