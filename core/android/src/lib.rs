@@ -235,12 +235,16 @@ impl DringEngine {
             .pending_messages(now)
             .into_iter()
             .map(|msg| {
+                let mut text = String::from_utf8_lossy(&msg.ciphertext).into_owned();
                 let group = if msg.ciphertext.first() == Some(&groups::GROUP_TAG) {
-                    groups::decode(&msg.ciphertext).ok().map(|view| GroupMessageData {
-                        group_id: hex(&view.group_id),
-                        seq: view.seq,
-                        name: view.name,
-                        members: view.members.iter().map(|m| hex(m)).collect(),
+                    groups::decode(&msg.ciphertext).ok().map(|view| {
+                        text = String::from_utf8_lossy(&view.text).into_owned();
+                        GroupMessageData {
+                            group_id: hex(&view.group_id),
+                            seq: view.seq,
+                            name: view.name,
+                            members: view.members.iter().map(|m| hex(m)).collect(),
+                        }
                     })
                 } else {
                     None
@@ -248,7 +252,7 @@ impl DringEngine {
                 PendingMessage {
                     id: msg.id,
                     sender: hex(&msg.sender),
-                    text: String::from_utf8_lossy(&msg.ciphertext).into_owned(),
+                    text,
                     group,
                 }
             })
@@ -359,7 +363,13 @@ mod tests {
         let alice = DringEngine::new();
         let clone = DringEngine::from_secrets(alice.identity_secret(), alice.dh_secret()).unwrap();
         assert_eq!(alice.identity(), clone.identity());
-        assert_eq!(alice.bundle_json(), clone.bundle_json());
+        // Identité et clé DH stables ; le lot d'OPK est régénéré au
+        // rechargement, donc le bundle JSON complet change (OPK incluse).
+        let a: serde_json::Value = serde_json::from_str(&alice.bundle_json()).unwrap();
+        let b: serde_json::Value = serde_json::from_str(&clone.bundle_json()).unwrap();
+        assert_eq!(a["identity"], b["identity"]);
+        assert_eq!(a["dhStatic"], b["dhStatic"]);
+        assert_ne!(a["oneTimePrekey"], b["oneTimePrekey"]);
     }
 
     #[test]
@@ -376,6 +386,9 @@ mod tests {
         let carol = DringEngine::new();
         bob.add_contact_json(alice.bundle_json()).unwrap();
         carol.add_contact_json(alice.bundle_json()).unwrap();
+        // Le fan-out chiffre pour chaque membre : alice doit les connaître.
+        alice.add_contact_json(bob.bundle_json()).unwrap();
+        alice.add_contact_json(carol.bundle_json()).unwrap();
         let gid = alice
             .create_group("équipe".into(), vec![bob.identity(), carol.identity()])
             .unwrap();
@@ -435,8 +448,9 @@ mod tests {
         let due = alice.transmissions_due(1000);
         let id = Envelope::from_bytes(&due[0]).unwrap().id;
         alice.mark_failed(id, 1001);
-        // Rien n'est parti : l'enveloppe reste due au prochain tick.
-        let due2 = alice.transmissions_due(1002);
+        // Rien n'est parti immédiatement (backoff), mais l'enveloppe reste
+        // due après le délai de nouvelle tentative.
+        let due2 = alice.transmissions_due(4601);
         assert_eq!(due2.len(), 1);
         assert!(alice.mark_sent(Envelope::from_bytes(&due2[0]).unwrap().id));
         assert!(!alice.transmissions_due(1003).iter().any(|bytes| Envelope::from_bytes(bytes).unwrap().id == id));
