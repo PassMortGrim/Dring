@@ -27,11 +27,18 @@
 //! des relais) :
 //!   0x01 SessionRequest : [0x01][sender 32][eph 32][sig 64][header 40][ct]
 //!   0x02 Data           : [0x02][sender 32][header 40][ct]
+//!
+//! Les messages de groupe (payload 0x10, décodé dans engine/groups.rs)
+//! circulent dans ces enveloppes, chiffrés pairwise pour chaque membre.
 //! L'identité de l'expéditeur est portée dans le message (visible du
 //! destinataire uniquement) tandis que le champ sender de l'enveloppe peut
 //! être scellé (sealed sender) : les relais ne voient aucun identité.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+pub mod groups;
+
+use groups::{Group, GROUP_TAG};
 
 use crate::crypto::ratchet::{Header, Session};
 use crate::crypto::keys;
@@ -61,6 +68,10 @@ pub enum EngineError {
     Crypto,
     #[error("prekey inconnue ou déjà consommée")]
     Prekey,
+    #[error("groupe inconnu")]
+    UnknownGroup,
+    #[error("message de groupe déjà reçu")]
+    Duplicate,
 }
 
 /// Bundle public d'identité, à partager par QR code ou lien d'invitation.
@@ -170,6 +181,10 @@ pub struct DringEngine {
     next_prekey_id: u64,
     contacts: HashMap<[u8; 32], Contact>,
     sessions: HashMap<[u8; 32], Session>,
+    /// Groupes connus (fan-out pairwise, v0).
+    groups: HashMap<[u8; 32], Group>,
+    /// Déduplication des messages de groupe : (groupe, expéditeur, seq).
+    group_seen: HashSet<([u8; 32], [u8; 32], u64)>,
     outbox: Outbox,
     mailbox: Mailbox,
     next_id: u64,
@@ -231,6 +246,8 @@ impl DringEngine {
             next_prekey_id: next_prekey_id + prekeys::ONE_TIME_PREKEY_BATCH as u64,
             contacts: HashMap::new(),
             sessions: HashMap::new(),
+            groups: HashMap::new(),
+            group_seen: HashSet::new(),
             outbox: Outbox::default(),
             mailbox: Mailbox::new(),
             next_id,
@@ -301,8 +318,62 @@ impl DringEngine {
         Ok(contact)
     }
 
+    /// Crée un groupe local : identifiant aléatoire, membres triés et
+    /// dédupliqués (le créateur y est toujours inclus). Les membres doivent
+    /// être des contacts établis pour recevoir les messages.
+    pub fn create_group(&mut self, name: &str, members: &[[u8; 32]]) -> Result<[u8; 32], EngineError> {
+        if name.is_empty() || name.len() > u16::MAX as usize || members.len() + 1 > groups::MAX_MEMBERS {
+            return Err(EngineError::Malformed);
+        }
+        let mut list = members.to_vec();
+        list.push(self.identity());
+        list.sort_unstable();
+        list.dedup();
+        let id = keys::DhKeyPair::generate().public_bytes();
+        self.groups.insert(
+            id,
+            Group { id, name: name.to_string(), members: list, next_seq: 0 },
+        );
+        Ok(id)
+    }
+
+    /// Chiffre un message de groupe pour chaque membre (fan-out pairwise) :
+    /// une enveloppe par membre, SessionRequest (X3DH) ou Data (ratchet)
+    /// selon l'état de la session.
+    pub fn send_group(&mut self, group_id: &[u8; 32], text: &[u8], now: u64) -> Result<Vec<Envelope>, EngineError> {
+        let (members, name, seq) = {
+            let group = self.groups.get(group_id).ok_or(EngineError::UnknownGroup)?;
+            (group.members.clone(), group.name.clone(), group.next_seq)
+        };
+        let me = self.identity();
+        let payload = groups::encode(&groups::GroupMessage {
+            group_id: *group_id,
+            seq,
+            sender: me,
+            members,
+            name,
+            text: text.to_vec(),
+        });
+        let mut envelopes = Vec::new();
+        for member in &members {
+            if *member == me {
+                continue;
+            }
+            envelopes.push(self.encrypt_to(member, &payload, now)?);
+        }
+        if let Some(group) = self.groups.get_mut(group_id) {
+            group.next_seq += 1;
+        }
+        Ok(envelopes)
+    }
+
     /// Chiffre, met en file et renvoie l'enveloppe à transmettre.
     pub fn send(&mut self, to: &[u8; 32], plaintext: &[u8], now: u64) -> Result<Envelope, EngineError> {
+        self.encrypt_to(to, plaintext, now)
+    }
+
+    /// Chiffrement pairwise partagé par send et send_group.
+    fn encrypt_to(&mut self, to: &[u8; 32], plaintext: &[u8], now: u64) -> Result<Envelope, EngineError> {
         let payload = if let Some(session) = self.sessions.get_mut(to) {
             let (header, ciphertext) = session.encrypt(plaintext, &[]).map_err(|_| EngineError::Crypto)?;
             EngineMessage::Data { sender: self.identity(), header, ciphertext }.serialize()
@@ -396,6 +467,29 @@ impl DringEngine {
                 (sender, plaintext)
             }
         };
+        // Payload de groupe (fan-out pairwise) : découverte ou mise à jour
+        // de la vue du groupe et déduplication, puis stockage tel quel (le
+        // client décode pour l'affichage). Le dernier expéditeur fait foi
+        // sur la composition (v0).
+        if plaintext.first() == Some(&GROUP_TAG) {
+            let view = groups::decode(&plaintext)?;
+            if !view.members.contains(&sender) {
+                return Err(EngineError::Authentication);
+            }
+            let key = (view.group_id, sender, view.seq);
+            if self.group_seen.contains(&key) {
+                return Err(EngineError::Duplicate);
+            }
+            self.group_seen.insert(key);
+            let group = self.groups.entry(view.group_id).or_insert_with(|| Group {
+                id: view.group_id,
+                name: view.name.clone(),
+                members: Vec::new(),
+                next_seq: 0,
+            });
+            group.name = view.name;
+            group.members = view.members;
+        }
         // En local, le champ ciphertext porte le message déchiffré :
         // la protection au repos est assurée par SQLCipher (stockage chiffré).
         let local = Envelope {
@@ -410,6 +504,24 @@ impl DringEngine {
             .insert(local, now)
             .map_err(|_| EngineError::Malformed)?;
         Ok(())
+    }
+
+    /// Groupes connus, triés par nom : (id, nom, membres).
+    pub fn groups(&self) -> Vec<([u8; 32], &str, Vec<[u8; 32]>)> {
+        let mut out: Vec<_> = self
+            .groups
+            .values()
+            .map(|g| (g.id, g.name.as_str(), g.members.clone()))
+            .collect();
+        out.sort_unstable_by(|a, b| a.1.cmp(b.1));
+        out
+    }
+
+    /// Décode un payload de groupe depuis le champ ciphertext local d'une
+    /// enveloppe reçue (les messages texte simples sont de l'UTF-8 : aucun
+    /// ne commence par le marqueur de groupe).
+    pub fn decode_group_message(payload: &[u8]) -> Result<groups::GroupMessage, EngineError> {
+        groups::decode(payload)
     }
 
     /// Transmissions dûes (à remettre au transport sélectionné).
@@ -562,5 +674,83 @@ mod tests {
         assert_eq!(due.len(), 1);
         alice.mark_sent(due[0].id);
         assert!(alice.transmissions_due(1001).is_empty());
+    }
+
+    fn linked_trio() -> (DringEngine, DringEngine, DringEngine) {
+        let mut alice = DringEngine::new();
+        let mut bob = DringEngine::new();
+        let mut carol = DringEngine::new();
+        let bundles = [bob.bundle(), carol.bundle(), alice.bundle()];
+        alice.add_contact(bundles[0]).unwrap();
+        alice.add_contact(bundles[1]).unwrap();
+        bob.add_contact(alice.bundle()).unwrap();
+        bob.add_contact(bundles[1]).unwrap();
+        carol.add_contact(bundles[2]).unwrap();
+        carol.add_contact(bundles[0]).unwrap();
+        (alice, bob, carol)
+    }
+
+    fn deliver(eng: &mut DringEngine, envelopes: &[Envelope], now: u64) {
+        let me = eng.identity();
+        for e in envelopes {
+            if e.recipient == me {
+                eng.receive(e, now).expect("réception");
+            }
+        }
+    }
+
+    #[test]
+    fn group_fan_out_discovery_and_reply() {
+        let (mut alice, mut bob, mut carol) = linked_trio();
+        let gid = alice
+            .create_group("équipe", &[bob.identity(), carol.identity()])
+            .unwrap();
+        let envelopes = alice.send_group(&gid, b"bonjour à tous", 1000).unwrap();
+        assert_eq!(envelopes.len(), 2);
+        deliver(&mut bob, &envelopes, 1000);
+        deliver(&mut carol, &envelopes, 1000);
+
+        // Le groupe est découvert à la réception, avec la vue de l'expéditeur.
+        let groups = bob.groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1, "équipe");
+        let mut expected = vec![alice.identity(), bob.identity(), carol.identity()];
+        expected.sort_unstable();
+        assert_eq!(groups[0].2, expected);
+
+        let messages = bob.pending_messages(1000);
+        let view = DringEngine::decode_group_message(&messages[0].ciphertext).unwrap();
+        assert_eq!(view.sender, alice.identity());
+        assert_eq!(view.text, b"bonjour à tous");
+
+        // Réponse de Bob : Alice et Carol reçoivent, seq de l'émetteur à 0.
+        let replies = bob.send_group(&gid, b"salut", 1001).unwrap();
+        assert_eq!(replies.len(), 2);
+        deliver(&mut alice, &replies, 1001);
+        deliver(&mut carol, &replies, 1001);
+        let seen = DringEngine::decode_group_message(
+            &alice.pending_messages(1001)[0].ciphertext,
+        )
+        .unwrap();
+        assert_eq!(seen.seq, 0);
+        assert_eq!(seen.text, b"salut");
+
+        // Deuxième message d'Alice : seq incrémentée.
+        let second = alice.send_group(&gid, b"deuxième", 1002).unwrap();
+        deliver(&mut bob, &second, 1002);
+        let view = DringEngine::decode_group_message(
+            &bob.pending_messages(1002).last().unwrap().ciphertext,
+        )
+        .unwrap();
+        assert_eq!(view.seq, 1);
+    }
+
+    #[test]
+    fn group_send_requires_known_group() {
+        let (mut alice, _bob, _carol) = linked_trio();
+        assert!(matches!(
+            alice.send_group(&[0u8; 32], b"x", 1000),
+            Err(EngineError::UnknownGroup)
+        ));
     }
 }
