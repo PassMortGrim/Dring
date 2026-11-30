@@ -72,11 +72,15 @@ func TestCrossNoise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("go m1=%x h1=%x", m1, hs.ss.h)
 	send(m1)
 
 	// Message 2 (<- e, ee, s, es).
-	payload, err := hs.ReadMessage(recv())
+	m2 := recv()
+	t.Logf("go m2=%x", m2)
+	payload, err := hs.ReadMessage(m2)
 	if err != nil {
+		t.Logf("go h2=%x", hs.ss.h)
 		t.Fatal("message 2 :", err)
 	}
 	if len(payload) != 0 {

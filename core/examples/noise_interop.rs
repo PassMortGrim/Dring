@@ -55,10 +55,14 @@ fn main() {
     let mut buf = vec![0u8; 65535];
 
     // Message 1 (-> e).
-    let m1 = hex_decode(&read_line());
+    let m1_line = read_line();
+    eprintln!("snow m1={}", m1_line);
+    let m1 = hex_decode(&m1_line);
     hs.read_message(&m1, &mut buf).expect("message 1");
+    eprintln!("snow h1={}", hex_encode(hs.get_handshake_hash()));
     // Message 2 (<- e, ee, s, es).
     let n2 = hs.write_message(b"", &mut buf).expect("message 2");
+    eprintln!("snow m2={}", hex_encode(&buf[..n2]));
     print_line(&hex_encode(&buf[..n2]));
     // Message 3 (-> s, se).
     let m3 = hex_decode(&read_line());
