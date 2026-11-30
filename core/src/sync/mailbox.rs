@@ -120,7 +120,7 @@ mod tests {
         mailbox.insert(envelope(1, 10, 100), 0).unwrap();
         mailbox.insert(envelope(2, 20, 25), 0).unwrap(); // expire tôt
 
-        let ids: Vec<u64> = mailbox.pending(0).iter().map(|e| e.id).collect();
+        let ids: Vec<u64> = mailbox.pending(60).iter().map(|e| e.id).collect();
         assert_eq!(ids, vec![1, 3]); // ordre chronologique, expirée exclue
         assert_eq!(mailbox.purge_expired(30), 1);
         assert_eq!(mailbox.len(), 2);

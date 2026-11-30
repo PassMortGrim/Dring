@@ -209,7 +209,8 @@ mod tests {
             Ok(())
         }
         fn recv(&mut self) -> Option<Vec<u8>> {
-            self.incoming.pop()
+            // Même contrat que TcpRadio : trame sans le délimiteur final.
+            self.incoming.pop().map(|f| f[..f.len() - 1].to_vec())
         }
     }
 
