@@ -15,27 +15,26 @@ func TestHandshakeAndTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Ordre XX : chaque message écrit doit être lu avant le suivant.
 	msg1, err := initiator.WriteMessage([]byte("salut"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	p1, err := responder.ReadMessage(msg1)
+	if err != nil || string(p1) != "salut" {
+		t.Fatalf("payload msg1 : %q, %v", p1, err)
 	}
 	msg2, err := responder.WriteMessage([]byte("hello"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg3, err := initiator.WriteMessage(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Les payloads passent dans les messages de handshake.
-	p1, err := responder.ReadMessage(msg1)
-	if err != nil || string(p1) != "salut" {
-		t.Fatalf("payload msg1 : %q, %v", p1, err)
-	}
 	p2, err := initiator.ReadMessage(msg2)
 	if err != nil || string(p2) != "hello" {
 		t.Fatalf("payload msg2 : %q, %v", p2, err)
+	}
+	msg3, err := initiator.WriteMessage(nil)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := responder.ReadMessage(msg3); err != nil {
 		t.Fatal(err)

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use hkdf::Hkdf;
-use hmac::Hmac;
+use hmac::{Hmac, Mac};
 use rand_core::OsRng;
 use sha2::Sha256;
 
@@ -164,7 +164,7 @@ impl Session {
         }
         if self.dhr.map_or(true, |d| d != header.dh_pub) {
             self.skip_message_keys(header.pn)?;
-            self.dh_ratchet(header)?;
+            self.dh_ratchet(header);
         }
         self.skip_message_keys(header.n)?;
 

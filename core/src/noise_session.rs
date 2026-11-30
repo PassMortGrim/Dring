@@ -190,9 +190,7 @@ impl NoiseSession {
 
 fn build_handshake(dh_secret: &[u8; 32]) -> snow::Builder<'static> {
     let params: snow::params::NoiseParams = PATTERN.parse().expect("pattern statique valide");
-    Builder::new(params)
-        .local_private_key(dh_secret)
-        .expect("clé statique valide")
+    Builder::new(params).local_private_key(dh_secret)
 }
 
 #[cfg(test)]

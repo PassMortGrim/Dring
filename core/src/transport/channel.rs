@@ -133,7 +133,6 @@ fn noise_handshake_initiator(local_static: &[u8; 32]) -> Result<snow::HandshakeS
     let params: snow::params::NoiseParams = PATTERN.parse().map_err(|_| TransportError::Handshake)?;
     Builder::new(params)
         .local_private_key(local_static)
-        .map_err(|_| TransportError::Handshake)?
         .build_initiator()
         .map_err(|_| TransportError::Handshake)
 }
@@ -142,7 +141,6 @@ fn noise_handshake_responder(local_static: &[u8; 32]) -> Result<snow::HandshakeS
     let params: snow::params::NoiseParams = PATTERN.parse().map_err(|_| TransportError::Handshake)?;
     Builder::new(params)
         .local_private_key(local_static)
-        .map_err(|_| TransportError::Handshake)?
         .build_responder()
         .map_err(|_| TransportError::Handshake)
 }
