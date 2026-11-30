@@ -2,6 +2,7 @@ package noise
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"testing"
 )
 
@@ -143,9 +144,11 @@ func TestProtocolNameIs32Bytes(t *testing.T) {
 	if len(ProtocolName) != 32 {
 		t.Fatalf("nom de protocole = %d octets, veut 32", len(ProtocolName))
 	}
-	// h initial = nom du protocole tel quel (exigence de la spécification).
+	// h initial = nom du protocole, puis MixHash(prologue vide) : après
+	// initialisation, h = SHA256(nom) (spécification Noise, rév. 34).
 	ss := initializeSymmetric([]byte(ProtocolName))
-	if !bytes.Equal(ss.h[:], []byte(ProtocolName)) {
+	want := sha256.Sum256([]byte(ProtocolName))
+	if !bytes.Equal(ss.h[:], want[:]) {
 		t.Fatal("h initial incorrect")
 	}
 }

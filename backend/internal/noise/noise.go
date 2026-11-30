@@ -104,6 +104,10 @@ func initializeSymmetric(protocolName []byte) symmetricState {
 		ss.h = padded
 	}
 	ss.ck = ss.h
+	// MixHash(prologue) fait partie de l'initialisation, même avec un
+	// prologue vide (spécification Noise, rév. 34). snow l'applique ; sans
+	// cela les deux implémentations divergent dès le premier message.
+	ss.mixHash(nil)
 	return ss
 }
 
@@ -314,16 +318,13 @@ func (hs *HandshakeState) WriteMessage(payload []byte) ([]byte, error) {
 	default:
 		return nil, ErrState
 	}
-	// Payload du message (clair si aucune clé encore établie).
-	if hs.ss.cipher.hasKey {
-		ct, err := hs.ss.cipher.EncryptWithAd(hs.ss.h[:], payload)
-		if err != nil {
-			return nil, err
-		}
-		msg = append(msg, ct...)
-	} else {
-		msg = append(msg, payload...)
+	// Payload : toujours via encryptAndHash, qui mélange le résultat dans
+	// h même sans clé (exigence de la spécification Noise).
+	pt, err := hs.ss.encryptAndHash(payload)
+	if err != nil {
+		return nil, err
 	}
+	msg = append(msg, pt...)
 	hs.writes++
 	// Fini seulement quand les 3 messages XX ont circulé : côté répondeur,
 	// il reste le message 3 à lire après l'écriture du message 2.
@@ -361,7 +362,7 @@ func (hs *HandshakeState) ReadMessage(message []byte) ([]byte, error) {
 		}
 		hs.ss.mixKey(dh2)
 		if len(message) > 80 {
-			payload, err = hs.ss.cipher.DecryptWithAd(hs.ss.h[:], message[80:])
+			payload, err = hs.ss.decryptAndHash(message[80:])
 			if err != nil {
 				return nil, err
 			}
@@ -372,7 +373,10 @@ func (hs *HandshakeState) ReadMessage(message []byte) ([]byte, error) {
 		}
 		hs.re = append([]byte(nil), message[:32]...)
 		hs.ss.mixHash(hs.re)
-		payload = append([]byte(nil), message[32:]...)
+		payload, err = hs.ss.decryptAndHash(message[32:])
+		if err != nil {
+			return nil, err
+		}
 	case !hs.initiator && hs.reads == 1: // -> s, se
 		if len(message) < 48 { // s chiffré (32+16)
 			return nil, ErrState
@@ -391,7 +395,7 @@ func (hs *HandshakeState) ReadMessage(message []byte) ([]byte, error) {
 		}
 		hs.ss.mixKey(dh)
 		if len(message) > 48 {
-			payload, err = hs.ss.cipher.DecryptWithAd(hs.ss.h[:], message[48:])
+			payload, err = hs.ss.decryptAndHash(message[48:])
 			if err != nil {
 				return nil, err
 			}
