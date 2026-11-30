@@ -33,6 +33,8 @@ func TestCrossNoise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Le panic ou l'erreur du helper snow doit apparaître dans la sortie du test.
+	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal("lancement du helper snow :", err)
 	}
