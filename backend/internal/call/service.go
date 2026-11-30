@@ -52,17 +52,19 @@ func (h *Hub) relay(to string, raw []byte) bool {
 // ici, et aucun identifiant n'est journalisé (protection des métadonnées).
 func Register(app *fiber.App, log *slog.Logger) {
 	hub := &Hub{peers: make(map[string]*websocket.Conn)}
-	app.Get("/ws/call/:peerID", websocket.New(func(c *websocket.Conn) error {
+	app.Get("/ws/call/:peerID", websocket.New(func(c *websocket.Conn) {
 		peerID := c.Params("peerID")
 		if peerID == "" {
-			return fiber.ErrBadRequest
+			// Pas de statut HTTP possible ici : on ferme proprement.
+			_ = c.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "peerID manquant"))
+			return
 		}
 		hub.set(peerID, c)
 		defer hub.remove(peerID)
 		for {
 			_, raw, err := c.ReadMessage()
 			if err != nil {
-				return nil
+				return
 			}
 			// Format du message : { "to": "<peerID>", "type": "offer|answer|ice", ... }
 			// L'enveloppe est relaiée telle quelle ; seuls les pairs la déchiffrent.

@@ -20,7 +20,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/websocket/v2"
 
-		"github.com/PassMortGrim/Dring/backend/internal/noise"
+	"github.com/PassMortGrim/Dring/backend/internal/noise"
 )
 
 // QuotaParDefaut : enveloppes en attente max par destinataire (parité avec
@@ -69,7 +69,7 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 		}
 	}()
 
-	app.Get("/ws/relay", websocket.New(func(c *websocket.Conn) error {
+	app.Get("/ws/relay", websocket.New(func(c *websocket.Conn) {
 		// 0x20 Noise : handshake (jusqu'à ~200 o) ; 0x10 Put : 1+4+enveloppe.
 		c.SetReadLimit(5 + MaxEnvelopeSize + 1024)
 		var (
@@ -83,7 +83,7 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 		for {
 			msgType, msg, err := c.ReadMessage()
 			if err != nil {
-				return nil
+				return
 			}
 			if msgType != websocket.BinaryMessage {
 				continue // texte : ignoré, la connexion reste ouverte
@@ -98,18 +98,18 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 						handshake, err = noise.NewResponder()
 					}
 					if err != nil {
-						return nil
+						return
 					}
 					// -> e : consommer msg1, répondre <- e, ee, s, es.
 					if _, err := handshake.ReadMessage(msg[1:]); err != nil {
-						return nil
+						return
 					}
 					reply, err := handshake.WriteMessage(nil)
 					if err != nil {
-						return nil
+						return
 					}
 					if err := c.WriteMessage(websocket.BinaryMessage, reply); err != nil {
-						return nil
+						return
 					}
 					continue
 				}
@@ -119,7 +119,7 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 			if handshake != nil && !noiseDone {
 				// -> s, se : dernier message du handshake.
 				if _, err := handshake.ReadMessage(msg); err != nil {
-					return nil
+					return
 				}
 				noiseSend, noiseRecv = handshake.Split()
 				noiseDone = true
@@ -129,16 +129,16 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 			if handshake != nil && !identityChecked {
 				plain, err := noiseRecv.DecryptWithAd(nil, msg)
 				if err != nil {
-					return nil
+					return
 				}
 				if len(plain) != identityMsgLen {
-					return nil
+					return
 				}
 				var signature [ed25519.SignatureSize]byte
 				copy(signature[:], plain[32:])
 				// La signature porte sur la clé Noise statique du client.
 				if !ed25519.Verify(ed25519.PublicKey(plain[:32]), handshake.RemoteStatic(), signature[:]) {
-					return nil // liaison invalide : MITM ou falsification
+					return // liaison invalide : MITM ou falsification
 				}
 				identityChecked = true
 				continue
@@ -148,7 +148,7 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 			if noiseDone {
 				plaintext, err = noiseRecv.DecryptWithAd(nil, msg)
 				if err != nil {
-					return nil
+					return
 				}
 			} else {
 				plaintext = msg
@@ -157,17 +157,17 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 			resp, ok := HandleMessage(store, plaintext, uint64(time.Now().Unix()))
 			if !ok {
 				// Message invalide : le relais Rust coupe aussi la connexion.
-				return nil
+				return
 			}
 			out := resp
 			if noiseDone {
 				out, err = noiseSend.EncryptWithAd(nil, resp)
 				if err != nil {
-					return nil
+					return
 				}
 			}
 			if err := c.WriteMessage(websocket.BinaryMessage, out); err != nil {
-				return nil
+				return
 			}
 		}
 	}))
