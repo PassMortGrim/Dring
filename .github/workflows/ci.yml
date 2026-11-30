@@ -49,19 +49,17 @@ jobs:
           set +e
           go test ./... 2>&1 | tee /tmp/test-go.log
           code=$?
+          echo "::notice::go_bytes=$(wc -c < /tmp/test-go.log) code=$code"
           if [ $code -ne 0 ]; then
-            echo "::notice::log_bytes=$(wc -c < /tmp/test-go.log)"
-            tail -c 4000 /tmp/test-go.log | tr '\n\r\t' '   ' | fold -w 700 | head -9 | while IFS= read -r ligne; do
-              echo "::error::$ligne"
-            done
-            cd "$GITHUB_WORKSPACE"
-            git config user.email "ci@dring.local"
-            git config user.name "CI diagnostics"
-            git checkout -B diagnostics-go
-            cp /tmp/test-go.log diag-go.log
-            git add -f diag-go.log
-            git commit -m "ci: log diag-go.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
-            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-go || echo "::warning::push diag impossible"
+            tail -c 4000 /tmp/test-go.log | tr '\n\r\t' '   ' | fold -w 650 | head -9 | awk '{ printf "::error file=diag-go.log,line=%d::%s\n", NR, $0 }'
+              cd "$GITHUB_WORKSPACE"
+              git config user.email "ci@dring.local"
+              git config user.name "CI diagnostics"
+              git checkout -B diag-go.log
+              cp /tmp/test-go.log test-go.log 2>/dev/null || true
+              git add -f test-go.log 2>/dev/null || true
+              git commit -m "ci: log test-go.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+              git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-go.log || echo "::warning::push diag impossible"
           fi
           exit $code
       - name: Build
@@ -84,28 +82,21 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          echo "::notice::cargo=$(command -v cargo || echo ABSENT)"
           cargo test --all-features 2>&1 | tee /tmp/test-core.log
           code=$?
+          echo "::notice::core_bytes=$(wc -c < /tmp/test-core.log) code=$code"
           if [ $code -ne 0 ]; then
-            sed 's/\x1b\[[0-9;]*m//g' /tmp/test-core.log | grep -aE "^error|^ +-->|^warning: unused" | grep -av "/\.cargo/registry" | head -150 > /tmp/index-core.txt
-            [ -s /tmp/index-core.txt ] || tail -c 6000 /tmp/test-core.log | tr '\n' '~' | fold -w 780 | head -9 > /tmp/index-core.txt
-            {
-              echo "## Index des erreurs : core"
-              echo '```'
-              cat /tmp/index-core.txt
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY" || true
-            tr '\n' '~' < /tmp/index-core.txt | fold -w 780 | head -9 | while IFS= read -r ligne; do
-              echo "::error::$ligne"
-            done
-            cd "$GITHUB_WORKSPACE"
-            git config user.email "ci@dring.local"
-            git config user.name "CI diagnostics"
-            git checkout -B diagnostics-core
-            cp /tmp/test-core.log diag-core.log
-            git add -f diag-core.log
-            git commit -m "ci: log diag-core.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
-            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-core || echo "::warning::push diag impossible"
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/test-core.log | grep -aE "^error|^ +-->|^warning: unused" | grep -av "/\.cargo/registry" | head -40 | tr '\n' '~' | fold -w 650 | head -9 | awk '{ printf "::error file=index-core.txt,line=%d::%s\n", NR, $0 }'
+            tail -c 5000 /tmp/test-core.log | tr '\n\r\t' '   ' | fold -w 650 | head -9 | awk '{ printf "::error file=tail-core.txt,line=%d::%s\n", NR, $0 }'
+              cd "$GITHUB_WORKSPACE"
+              git config user.email "ci@dring.local"
+              git config user.name "CI diagnostics"
+              git checkout -B diag-core.log
+              cp /tmp/test-core.log test-core.log 2>/dev/null || true
+              git add -f test-core.log 2>/dev/null || true
+              git commit -m "ci: log test-core.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+              git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-core.log || echo "::warning::push diag impossible"
           fi
           exit $code
       - name: Clippy
@@ -149,28 +140,21 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          echo "::notice::cargo_wasm=$(command -v cargo || echo ABSENT)"
           cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown 2>&1 | tee /tmp/check-wasm.log
           code=$?
+          echo "::notice::wasm_bytes=$(wc -c < /tmp/check-wasm.log) code=$code"
           if [ $code -ne 0 ]; then
-            sed 's/\x1b\[[0-9;]*m//g' /tmp/check-wasm.log | grep -aE "^error|^ +-->|^warning: unused" | grep -av "/\.cargo/registry" | head -150 > /tmp/index-wasm.txt
-            [ -s /tmp/index-wasm.txt ] || tail -c 6000 /tmp/check-wasm.log | tr '\n' '~' | fold -w 780 | head -9 > /tmp/index-wasm.txt
-            {
-              echo "## Index des erreurs : wasm"
-              echo '```'
-              cat /tmp/index-wasm.txt
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY" || true
-            tr '\n' '~' < /tmp/index-wasm.txt | fold -w 780 | head -9 | while IFS= read -r ligne; do
-              echo "::error::$ligne"
-            done
-            cd "$GITHUB_WORKSPACE"
-            git config user.email "ci@dring.local"
-            git config user.name "CI diagnostics"
-            git checkout -B diagnostics-wasm
-            cp /tmp/check-wasm.log diag-wasm.log
-            git add -f diag-wasm.log
-            git commit -m "ci: log diag-wasm.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
-            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-wasm || echo "::warning::push diag impossible"
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/check-wasm.log | grep -aE "^error|^ +-->|^warning: unused" | grep -av "/\.cargo/registry" | head -40 | tr '\n' '~' | fold -w 650 | head -9 | awk '{ printf "::error file=index-wasm.txt,line=%d::%s\n", NR, $0 }'
+            tail -c 5000 /tmp/check-wasm.log | tr '\n\r\t' '   ' | fold -w 650 | head -9 | awk '{ printf "::error file=tail-wasm.txt,line=%d::%s\n", NR, $0 }'
+              cd "$GITHUB_WORKSPACE"
+              git config user.email "ci@dring.local"
+              git config user.name "CI diagnostics"
+              git checkout -B diag-wasm.log
+              cp /tmp/check-wasm.log check-wasm.log 2>/dev/null || true
+              git add -f check-wasm.log 2>/dev/null || true
+              git commit -m "ci: log check-wasm.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+              git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-wasm.log || echo "::warning::push diag impossible"
           fi
           exit $code
 

@@ -325,7 +325,9 @@ func (hs *HandshakeState) WriteMessage(payload []byte) ([]byte, error) {
 		msg = append(msg, payload...)
 	}
 	hs.writes++
-	hs.finished = (hs.initiator && hs.writes == 2) || (!hs.initiator && hs.writes == 1)
+	// Fini seulement quand les 3 messages XX ont circulé : côté répondeur,
+	// il reste le message 3 à lire après l'écriture du message 2.
+	hs.finished = hs.writes+hs.reads == 3
 	return msg, nil
 }
 
