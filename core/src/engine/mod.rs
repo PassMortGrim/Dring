@@ -394,6 +394,14 @@ impl DringEngine {
             );
             let mut session = Session::init_alice(&sk, contact.signed_prekey);
             let (header, ciphertext) = session.encrypt(plaintext, &[]).map_err(|_| EngineError::Crypto)?;
+            // OPK à usage unique : la copie locale est retirée pour ne jamais
+            // la réutiliser. Une session perdue repartira sans OPK, X3DH
+            // restant défini (DH1-DH3) ; le client rafraîtchira le bundle.
+            if opk_id != prekeys::NO_ONE_TIME_PREKEY {
+                self.contacts
+                    .entry(*to)
+                    .and_modify(|c| c.one_time_prekey = None);
+            }
             self.sessions.insert(*to, session);
             EngineMessage::SessionRequest {
                 sender: self.identity(),
@@ -724,6 +732,9 @@ mod tests {
         assert_eq!(view.text, b"bonjour a tous");
 
         // Réponse de Bob : Alice et Carol reçoivent, seq de l'émetteur à 0.
+        // Bob rafraîchit d'abord le bundle de Carol : Alice a consommé la
+        // première One-Time PreKey annoncée (usage unique).
+        bob.add_contact(carol.bundle()).unwrap();
         let replies = bob.send_group(&gid, b"salut", 1001).unwrap();
         assert_eq!(replies.len(), 2);
         deliver(&mut alice, &replies, 1001);

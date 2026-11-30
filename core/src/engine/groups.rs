@@ -7,6 +7,10 @@
 //! découvre le groupe et sa composition à la première réception, sans
 //! échange supplémentaire.
 //!
+//! Avant d'initier une session vers un membre (premier message du groupe
+//! vers ce pair), le client rafraît le bundle du contact : les One-Time
+//! PreKeys sont à usage unique.
+//!
 //! Limite connue (v0) : coût O(membres) en taille et en envoi ; une
 //! encryption de groupe dédiée (Sender Keys, MLS) restera une évolution.
 //!
@@ -159,7 +163,9 @@ mod tests {
     #[test]
     fn rejects_truncated_and_empty_members() {
         let bytes = encode(&sample());
-        assert!(decode(&bytes[..bytes.len() - 1]).is_err());
+        // Coupe au milieu des membres et dans l'en-tête : refus. Une coupe
+        // dans le texte reste au contraire un message valide (texte court).
+        assert!(decode(&bytes[..100]).is_err());
         assert!(decode(&bytes[..74]).is_err());
         let mut msg = sample();
         msg.members.clear();
