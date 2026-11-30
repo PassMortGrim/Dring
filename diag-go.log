@@ -1,0 +1,24 @@
+?   	github.com/PassMortGrim/Dring/backend/cmd/server	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/auth	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/call	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/config	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/media	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/message	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/moderation	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/notification	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/purge	[no test files]
+--- FAIL: TestHandshakeAndTransport (0.00s)
+    noise_test.go:24: noise: état de handshake invalide
+--- FAIL: TestTamperedCiphertextRejected (0.00s)
+    noise_test.go:103: noise: état de handshake invalide
+--- FAIL: TestWrongKeysFail (0.00s)
+    noise_test.go:117: noise: état de handshake invalide
+FAIL
+FAIL	github.com/PassMortGrim/Dring/backend/internal/noise	0.004s
+?   	github.com/PassMortGrim/Dring/backend/pkg/httputil	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/pkg/logger	[no test files]
+--- FAIL: TestPostgresStoreLifecycle (0.03s)
+    store_postgres_test.go:53: en attente = 0, veut 2
+FAIL
+FAIL	github.com/PassMortGrim/Dring/backend/internal/relay	0.041s
+FAIL
