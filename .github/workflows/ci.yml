@@ -59,7 +59,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
       - name: Test
         working-directory: core
-        run: cargo test --all-features
+        run: |
+          set -o pipefail
+          cargo test --all-features 2>&1 | tee /tmp/test-core.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            tail -c 3500 /tmp/test-core.log | tr '\n' '~' | fold -w 850 | while IFS= read -r ligne; do
+              echo "::error::$ligne"
+            done
+            exit $code
+          fi
       - name: Clippy
         working-directory: core
         run: cargo clippy --all-features -- -D warnings
@@ -79,7 +88,16 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - name: Vérifier le binding WASM (client web)
-        run: cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown
+        run: |
+          set -o pipefail
+          cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown 2>&1 | tee /tmp/check-wasm.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            tail -c 3500 /tmp/check-wasm.log | tr '\n' '~' | fold -w 850 | while IFS= read -r ligne; do
+              echo "::error::$ligne"
+            done
+            exit $code
+          fi
 
   client:
     name: Client Web (build)
