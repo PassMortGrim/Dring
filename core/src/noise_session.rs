@@ -70,11 +70,8 @@ impl NoiseHandshake {
     /// Prochain message de handshake à transmettre au pair.
     /// None signifie : c'est au pair d'émettre, appelez `read`.
     pub fn next_write(&mut self) -> Result<Option<Vec<u8>>, NoiseError> {
-        let write_now = match (self.role, self.step) {
-            (Role::Initiator, 0 | 2) => true,
-            (Role::Responder, 1) => true,
-            _ => false,
-        };
+        let write_now =
+            matches!((self.role, self.step), (Role::Initiator, 0 | 2) | (Role::Responder, 1));
         if !write_now {
             return Ok(None);
         }

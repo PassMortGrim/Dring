@@ -7,6 +7,7 @@
 //! - passerelles Meshtastic officielles (meshtasticd, série/BLE/TCP) :
 //!   protobuf ToRadio/FromRadio, cf. crate::meshtastic (encodage manuel,
 //!   passerelle TCP à longueur préfixée).
+//!
 //! Le flux transporté reste une enveloppe E2EE opaque.
 
 use crate::transport::mesh;

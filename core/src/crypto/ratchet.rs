@@ -94,6 +94,9 @@ pub enum RatchetError {
     Kdf,
 }
 
+/// Clés sautées : (dh_pub, n) -> (clé de message, nonce AEAD).
+type SkippedKeys = HashMap<([u8; 32], u32), ([u8; 32], [u8; 12])>;
+
 /// Session Double Ratchet entre deux appareils.
 pub struct Session {
     rk: [u8; 32],
@@ -104,7 +107,7 @@ pub struct Session {
     ns: u32,
     nr: u32,
     pn: u32,
-    skipped: HashMap<([u8; 32], u32), ([u8; 32], [u8; 12])>,
+    skipped: SkippedKeys,
 }
 
 impl Session {
@@ -161,7 +164,7 @@ impl Session {
         if let Some(plaintext) = self.try_skipped(header, ciphertext, aad) {
             return Ok(plaintext);
         }
-        if self.dhr.map_or(true, |d| d != header.dh_pub) {
+        if self.dhr != Some(header.dh_pub) {
             self.skip_message_keys(header.pn)?;
             self.dh_ratchet(header);
         }

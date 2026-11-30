@@ -108,9 +108,7 @@ jobs:
           code=$?
           if [ $code -ne 0 ]; then
             echo "::notice::clippy_bytes=$(wc -c < /tmp/clippy-core.log)"
-            tail -c 4000 /tmp/clippy-core.log | tr '\n\r\t' '   ' | fold -w 700 | head -9 | while IFS= read -r ligne; do
-              echo "::error::$ligne"
-            done
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/clippy-core.log | grep -aE "^error|^ +-->" | tr '\n' '~' | fold -w 650 | head -12 | awk '{ printf "::error file=index-clippy-core.txt,line=%d::%s\n", NR, $0 }'
             cd "$GITHUB_WORKSPACE"
             git config user.email "ci@dring.local"
             git config user.name "CI diagnostics"
@@ -118,7 +116,7 @@ jobs:
             cp /tmp/clippy-core.log diag-clippy-core.log
             git add -f diag-clippy-core.log
             git commit -m "ci: log diag-clippy-core.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
-            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-core || echo "::warning::push diag impossible"
+            git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-core || echo "::warning::push diag impossible"
           fi
           exit $code
       - name: Test croisé Noise (snow <-> Go x/crypto)
