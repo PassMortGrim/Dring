@@ -1,0 +1,102 @@
+n or constant not found in `CoreWrapper<HmacCore<CoreWrapper<CtVariableCoreWrapper<_, _, _>>>>`[0m
+   [1m[94m|[0m
+[1m[92mnote[0m: if you're trying to build a new `CoreWrapper<HmacCore<CoreWrapper<CtVariableCoreWrapper<Sha256VarCore, UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, sha2::OidSha256>>>>`, consider using `CoreWrapper::<T>::from_core` which returns `CoreWrapper<_>`
+  [1m[94m--> [0m/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/digest-0.10.7/src/core_api/wrapper.rs:70:5
+   [1m[94m|[0m
+[1m[94m70[0m [1m[94m|[0m     pub fn from_core(core: T) -> Self {
+   [1m[94m|[0m     [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[94m= [0m[1mhelp[0m: items from traits can only be used if the trait is in scope
+   [1m[94m= [0m[1mnote[0m: the full name for the type has been written to '/home/runner/work/Dring/Dring/core/wasm/target/wasm32-unknown-unknown/debug/build/dring-core/7f5491705115e616/out/dring_core-7f5491705115e616.long-type-11050591404695555541.txt'
+   [1m[94m= [0m[1mnote[0m: consider using `--verbose` to print the full type name to the console
+[1m[96mhelp[0m: the following traits which provide `new_from_slice` are implemented but not in scope; perhaps you want to import one of them
+   [1m[94m|[0m
+[1m[94m 3[0m [92m+ use aes_gcm::KeyInit;[0m
+   [1m[94m|[0m
+[1m[94m 3[0m [92m+ use hkdf::sealed::Sealed;[0m
+   [1m[94m|[0m
+[1m[94m 3[0m [92m+ use hmac::Mac;[0m
+   [1m[94m|[0m
+
+[1m[91merror[E0599][0m[1m: no associated function or constant named `generate` found for struct `SigningKey` in the current scope[0m
+   [1m[94m--> [0m/home/runner/work/Dring/Dring/core/src/crypto/keys.rs:18:37
+    [1m[94m|[0m
+[1m[94m 18[0m [1m[94m|[0m         Self { signing: SigningKey::generate(&mut OsRng) }
+    [1m[94m|[0m                                     [1m[91m^^^^^^^^[0m [1m[91massociated function or constant not found in `SigningKey`[0m
+    [1m[94m|[0m
+[1m[92mnote[0m: if you're trying to build a new `SigningKey` consider using one of the following associated functions:
+      SigningKey::from_bytes
+      SigningKey::from_keypair_bytes
+   [1m[94m--> [0m/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ed25519-dalek-2.2.0/src/signing.rs:104:5
+    [1m[94m|[0m
+[1m[94m104[0m [1m[94m|[0m     pub fn from_bytes(secret_key: &SecretKey) -> Self {
+    [1m[94m|[0m     [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1m[94m...[0m
+[1m[94m138[0m [1m[94m|[0m     pub fn from_keypair_bytes(bytes: &[u8; 64]) -> Result<SigningKey, SignatureError> {
+    [1m[94m|[0m     [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[91merror[E0599][0m[1m: no associated function or constant named `new_from_slice` found for struct `CoreWrapper<T>` in the current scope[0m
+  [1m[94m--> [0m/home/runner/work/Dring/Dring/core/src/crypto/ratchet.rs:34:31
+   [1m[94m|[0m
+[1m[94m34[0m [1m[94m|[0m     let mut mac = HmacSha256::new_from_slice(ck).ok()?;
+   [1m[94m|[0m                               [1m[91m^^^^^^^^^^^^^^[0m [1m[91massociated function or constant not found in `CoreWrapper<HmacCore<CoreWrapper<CtVariableCoreWrapper<_, _, _>>>>`[0m
+   [1m[94m|[0m
+[1m[92mnote[0m: if you're trying to build a new `CoreWrapper<HmacCore<CoreWrapper<CtVariableCoreWrapper<Sha256VarCore, UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, sha2::OidSha256>>>>`, consider using `CoreWrapper::<T>::from_core` which returns `CoreWrapper<_>`
+  [1m[94m--> [0m/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/digest-0.10.7/src/core_api/wrapper.rs:70:5
+   [1m[94m|[0m
+[1m[94m70[0m [1m[94m|[0m     pub fn from_core(core: T) -> Self {
+   [1m[94m|[0m     [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[94m= [0m[1mhelp[0m: items from traits can only be used if the trait is in scope
+   [1m[94m= [0m[1mnote[0m: the full name for the type has been written to '/home/runner/work/Dring/Dring/core/wasm/target/wasm32-unknown-unknown/debug/build/dring-core/7f5491705115e616/out/dring_core-7f5491705115e616.long-type-11050591404695555541.txt'
+   [1m[94m= [0m[1mnote[0m: consider using `--verbose` to print the full type name to the console
+[1m[96mhelp[0m: the following traits which provide `new_from_slice` are implemented but not in scope; perhaps you want to import one of them
+   [1m[94m|[0m
+[1m[94m 8[0m [92m+ use aes_gcm::KeyInit;[0m
+   [1m[94m|[0m
+[1m[94m 8[0m [92m+ use hkdf::sealed::Sealed;[0m
+   [1m[94m|[0m
+[1m[94m 8[0m [92m+ use hmac::Mac;[0m
+   [1m[94m|[0m
+
+[1m[91merror[E0599][0m[1m: no associated function or constant named `new_from_slice` found for struct `CoreWrapper<T>` in the current scope[0m
+  [1m[94m--> [0m/home/runner/work/Dring/Dring/core/src/crypto/ratchet.rs:38:31
+   [1m[94m|[0m
+[1m[94m38[0m [1m[94m|[0m     let mut mac = HmacSha256::new_from_slice(ck).ok()?;
+   [1m[94m|[0m                               [1m[91m^^^^^^^^^^^^^^[0m [1m[91massociated function or constant not found in `CoreWrapper<HmacCore<CoreWrapper<CtVariableCoreWrapper<_, _, _>>>>`[0m
+   [1m[94m|[0m
+[1m[92mnote[0m: if you're trying to build a new `CoreWrapper<HmacCore<CoreWrapper<CtVariableCoreWrapper<Sha256VarCore, UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, sha2::OidSha256>>>>`, consider using `CoreWrapper::<T>::from_core` which returns `CoreWrapper<_>`
+  [1m[94m--> [0m/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/digest-0.10.7/src/core_api/wrapper.rs:70:5
+   [1m[94m|[0m
+[1m[94m70[0m [1m[94m|[0m     pub fn from_core(core: T) -> Self {
+   [1m[94m|[0m     [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[94m= [0m[1mhelp[0m: items from traits can only be used if the trait is in scope
+   [1m[94m= [0m[1mnote[0m: the full name for the type has been written to '/home/runner/work/Dring/Dring/core/wasm/target/wasm32-unknown-unknown/debug/build/dring-core/7f5491705115e616/out/dring_core-7f5491705115e616.long-type-11050591404695555541.txt'
+   [1m[94m= [0m[1mnote[0m: consider using `--verbose` to print the full type name to the console
+[1m[96mhelp[0m: the following traits which provide `new_from_slice` are implemented but not in scope; perhaps you want to import one of them
+   [1m[94m|[0m
+[1m[94m 8[0m [92m+ use aes_gcm::KeyInit;[0m
+   [1m[94m|[0m
+[1m[94m 8[0m [92m+ use hkdf::sealed::Sealed;[0m
+   [1m[94m|[0m
+[1m[94m 8[0m [92m+ use hmac::Mac;[0m
+   [1m[94m|[0m
+
+[1m[91merror[E0277][0m[1m: the `?` operator can only be applied to values that implement `Try`[0m
+   [1m[94m--> [0m/home/runner/work/Dring/Dring/core/src/crypto/ratchet.rs:167:13
+    [1m[94m|[0m
+[1m[94m167[0m [1m[94m|[0m             self.dh_ratchet(header)?;
+    [1m[94m|[0m             [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mthe `?` operator cannot be applied to type `()`[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mhelp[0m: the nightly-only, unstable trait `Try` is not implemented for `()`
+
+[1m[91merror[E0599][0m[1m: no method named `expect` found for struct `snow::Builder<'builder>` in the current scope[0m
+   [1m[94m--> [0m/home/runner/work/Dring/Dring/core/src/noise_session.rs:195:10
+    [1m[94m|[0m
+[1m[94m193[0m [1m[94m|[0m     Builder::new(params)
+[1m[94m194[0m [1m[94m|[0m         .local_private_key(dh_secret)
+[1m[94m195[0m [1m[94m|[0m         .expect("clé statique valide")
+    [1m[94m|[0m          [1m[91m^^^^^^[0m [1m[91mmethod not found in `snow::Builder<'_>`[0m
+
+[1mSome errors have detailed explanations: E0277, E0599.[0m
+[1mFor more information about an error, try `rustc --explain E0277`.[0m
+[1m[33mwarning[0m: `dring-core` (lib) generated 2 warnings
+[1m[91merror[0m: could not compile `dring-core` (lib) due to 8 previous errors; 2 warnings emitted
