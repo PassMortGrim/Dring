@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 use dring_core::crypto::keys;
 use dring_core::engine::{DringEngine, IdentityBundle};
@@ -19,7 +19,7 @@ use dring_core::sync::envelope::Envelope;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
-static ENGINES: Mutex<HashMap<u32, DringEngine>> = Mutex::new(HashMap::new());
+static ENGINES: LazyLock<Mutex<HashMap<u32, DringEngine>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT_HANDLE: AtomicU32 = AtomicU32::new(1);
 
 fn with_engine<T>(
@@ -263,8 +263,8 @@ pub fn engine_mark_failed(handle: u32, id: u64) -> bool {
 // natif de transport/channel.rs).
 // ---------------------------------------------------------------------------
 
-static NOISE_HS: Mutex<HashMap<u32, NoiseHandshake>> = Mutex::new(HashMap::new());
-static NOISE_SESSIONS: Mutex<HashMap<u32, NoiseSession>> = Mutex::new(HashMap::new());
+static NOISE_HS: LazyLock<Mutex<HashMap<u32, NoiseHandshake>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static NOISE_SESSIONS: LazyLock<Mutex<HashMap<u32, NoiseSession>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT_NOISE: AtomicU32 = AtomicU32::new(1);
 
 fn with_noise_hs<T>(

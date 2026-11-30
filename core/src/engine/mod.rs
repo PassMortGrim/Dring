@@ -370,7 +370,13 @@ impl DringEngine {
                 let opk = if opk_id == prekeys::NO_ONE_TIME_PREKEY {
                     None
                 } else {
-                    Some(self.one_time.remove(&opk_id).ok_or(EngineError::Prekey)?)
+                    let pair = self.one_time.remove(&opk_id).ok_or(EngineError::Prekey)?;
+                    if self.one_time.is_empty() {
+                        // Lot épuisé : rechargement immédiat (les nouvelles
+                        // OPK seront annoncées au prochain bundle).
+                        self.refill_one_time();
+                    }
+                    Some(pair)
                 };
                 let sk = prekeys::respond(
                     &self.dh_static,
