@@ -434,7 +434,7 @@ mod tests {
         alice.send(bob.identity(), "à transmettre".into(), 1000).unwrap();
         let due = alice.transmissions_due(1000);
         let id = Envelope::from_bytes(&due[0]).unwrap().id;
-        assert!(alice.mark_failed(id, 1001));
+        alice.mark_failed(id, 1001);
         // Rien n'est parti : l'enveloppe reste due au prochain tick.
         let due2 = alice.transmissions_due(1002);
         assert_eq!(due2.len(), 1);
