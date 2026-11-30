@@ -1,0 +1,23 @@
+[package]
+name = "dring-android"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0"
+description = "Binding natif Android (UniFFI/Kotlin via JNI) du moteur Dring"
+repository = "https://github.com/PassMortGrim/Dring"
+
+[lib]
+name = "dring_android"
+crate-type = ["lib", "cdylib"]
+
+# Générateur de bindings (Kotlin, et plus tard Swift pour iOS) :
+# cargo run --bin uniffi-bindgen -- generate --library <lib.so> --language kotlin
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/uniffi-bindgen.rs"
+
+[dependencies]
+dring-core = { path = "..", default-features = false, features = ["noise"] }
+serde_json = "1"
+thiserror = "1"
+uniffi = { version = "0.28", features = ["cli"] }

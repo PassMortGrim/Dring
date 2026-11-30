@@ -1,0 +1,444 @@
+//! Binding natif Android du moteur Dring (UniFFI : Kotlin via JNI).
+//!
+//! Comme le binding WASM (core/wasm), ce crate ne réimplémente rien :
+//! toute la logique (identités Ed25519/X25519, X3DH complet, Double
+//! Ratchet, groupes fan-out pairwise, enveloppes opaques) vient de
+//! `dring-core`. Le bridge n'expose que des types FFI simples (chaînes
+//! hexadécimales, octets bruts, bundle JSON identique au binding web)
+//! pour que Kotlin n'ait jamais à manipuler le format binaire.
+//!
+//! Compilation des .so et génération des bindings Kotlin :
+//! cf. core/android/README.md et scripts/android-build.sh (cargo-ndk).
+//!
+//! Secrets : les clés privées traversent le bridge uniquement pour être
+//! persistées par l'application (recommandation : Android Keystore) ;
+//! elles ne quittent jamais le terminal.
+
+use std::sync::Mutex;
+
+use dring_core::engine::groups;
+use dring_core::engine::{DringEngine as CoreEngine, IdentityBundle};
+use dring_core::sync::envelope::Envelope;
+use serde_json::json;
+
+uniffi::setup_scaffolding!();
+
+/// Erreurs exposées à Kotlin.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum DringError {
+    #[error("hexadécimal invalide")]
+    InvalidHex,
+    #[error("données invalides : {0}")]
+    Invalid(String),
+    #[error("moteur : {0}")]
+    Engine(String),
+}
+
+type Result<T> = std::result::Result<T, DringError>;
+
+fn unhex(s: &str) -> Result<Vec<u8>> {
+    let s = s.trim();
+    if s.len() % 2 != 0 {
+        return Err(DringError::InvalidHex);
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| DringError::InvalidHex))
+        .collect()
+}
+
+fn unhex32(s: &str) -> Result<[u8; 32]> {
+    unhex(s)?
+        .try_into()
+        .map_err(|_| DringError::Invalid("32 octets attendus".into()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Bundle public au même format JSON que le binding web (dring:v2).
+fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
+    json!({
+        "identity": hex(&bundle.identity),
+        "dhStatic": hex(&bundle.dh_static),
+        "signature": hex(&bundle.signature),
+        "signedPrekey": hex(&bundle.signed_prekey),
+        "signedPrekeySignature": hex(&bundle.signed_prekey_signature),
+        "oneTimePrekey": bundle.one_time_prekey.as_ref().map(|(k, _)| hex(k)),
+        "oneTimePrekeyId": bundle.one_time_prekey.as_ref().map(|(_, id)| id.to_string()),
+    })
+}
+
+/// Reconstruit un bundle depuis son JSON (les signatures sont vérifiées
+/// par le moteur dans add_contact).
+fn parse_bundle(raw: &str) -> Result<IdentityBundle> {
+    let v: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|_| DringError::Invalid("JSON de bundle invalide".into()))?;
+    let field = |k: &str| -> Result<String> {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .map(|x| x.to_string())
+            .ok_or_else(|| DringError::Invalid(format!("champ manquant : {k}")))
+    };
+    let opt = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|x| x.to_string());
+    let fixed = |k: &str, n: usize| -> Result<Vec<u8>> {
+        let bytes = unhex(&field(k)?)?;
+        if bytes.len() != n {
+            return Err(DringError::Invalid(format!("{k} : {n} octets attendus")));
+        }
+        Ok(bytes)
+    };
+    let one_time_prekey = match (opt("oneTimePrekey"), opt("oneTimePrekeyId")) {
+        (Some(key), Some(id)) => {
+            let id = id
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| DringError::Invalid("identifiant de One-Time PreKey invalide".into()))?;
+            Some((unhex32(&key)?, id))
+        }
+        (None, None) => None,
+        _ => return Err(DringError::Invalid("One-Time PreKey incomplète".into())),
+    };
+    Ok(IdentityBundle {
+        identity: unhex32(&field("identity")?)?,
+        dh_static: unhex32(&field("dhStatic")?)?,
+        signature: fixed("signature", 64)?.try_into().unwrap(),
+        signed_prekey: fixed("signedPrekey", 32)?.try_into().unwrap(),
+        signed_prekey_signature: fixed("signedPrekeySignature", 64)?.try_into().unwrap(),
+        one_time_prekey,
+    })
+}
+
+/// Message déchiffré en attente côté application.
+#[derive(uniffi::Record)]
+pub struct PendingMessage {
+    pub id: u64,
+    /// Identité Ed25519 de l'émetteur (hex).
+    pub sender: String,
+    pub text: String,
+    /// Message de groupe décodé par le moteur (fan-out pairwise).
+    pub group: Option<GroupMessageData>,
+}
+
+/// Message de groupe décodé par le moteur.
+#[derive(uniffi::Record)]
+pub struct GroupMessageData {
+    /// Identifiant du groupe (hex).
+    pub group_id: String,
+    /// Numéro de séquence émis par l'expéditeur dans ce groupe.
+    pub seq: u64,
+    /// Nom du groupe (vue de l'expéditeur).
+    pub name: String,
+    /// Vue complète des membres, expéditeur inclus (hex).
+    pub members: Vec<String>,
+}
+
+/// Groupe connu du moteur.
+#[derive(uniffi::Record)]
+pub struct GroupSummary {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<String>,
+}
+
+/// Moteur Dring (identité, sessions X3DH/Double Ratchet, groupes),
+/// utilisable depuis n'importe quel thread Kotlin.
+#[derive(uniffi::Object)]
+pub struct DringEngine {
+    inner: Mutex<CoreEngine>,
+}
+
+#[uniffi::export]
+impl DringEngine {
+    /// Nouveau moteur avec identité aléatoire (premier lancement).
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self { inner: Mutex::new(CoreEngine::new()) }
+    }
+
+    /// Reconstruit le moteur depuis les secrets persistés (32 octets
+    /// chacun) : même identité, mêmes groupes à réenregistrer.
+    #[uniffi::constructor]
+    pub fn from_secrets(identity_secret: Vec<u8>, dh_secret: Vec<u8>) -> Result<Self> {
+        let identity_secret: [u8; 32] = identity_secret
+            .try_into()
+            .map_err(|_| DringError::Invalid("secret d'identité : 32 octets attendus".into()))?;
+        let dh_secret: [u8; 32] = dh_secret
+            .try_into()
+            .map_err(|_| DringError::Invalid("secret DH : 32 octets attendus".into()))?;
+        Ok(Self { inner: Mutex::new(CoreEngine::from_keys(identity_secret, dh_secret)) })
+    }
+
+    /// Identité Ed25519 publique (hex).
+    pub fn identity(&self) -> String {
+        hex(&self.lock().identity())
+    }
+
+    /// Secret d'identité Ed25519 (à persister, Keystore recommandé).
+    pub fn identity_secret(&self) -> Vec<u8> {
+        self.lock().identity_secret_bytes().to_vec()
+    }
+
+    /// Secret X25519 statique (à persister, Keystore recommandé).
+    pub fn dh_secret(&self) -> Vec<u8> {
+        self.lock().dh_secret_bytes().to_vec()
+    }
+
+    /// Bundle public signé, format JSON dring:v2 (QR, partage).
+    pub fn bundle_json(&self) -> String {
+        bundle_to_json(&self.lock().bundle()).to_string()
+    }
+
+    /// Ajoute un contact après vérification de son bundle signé.
+    pub fn add_contact_json(&self, bundle: String) -> Result<()> {
+        let bundle = parse_bundle(&bundle)?;
+        self.lock()
+            .add_contact(bundle)
+            .map(|_| ())
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Chiffre un message pour un contact (Double Ratchet, X3DH à la
+    /// première session) ; l'enveloppe part via transmissions_due.
+    pub fn send(&self, to: String, text: String, now: u64) -> Result<()> {
+        let to = unhex32(&to)?;
+        self.lock()
+            .send(&to, text.as_bytes(), now)
+            .map(|_| ())
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Chiffre un message de groupe pour chaque membre (fan-out
+    /// pairwise) ; les enveloppes partent via transmissions_due.
+    pub fn send_group(&self, group_id: String, text: String, now: u64) -> Result<()> {
+        let group_id = unhex32(&group_id)?;
+        self.lock()
+            .send_group(&group_id, text.as_bytes(), now)
+            .map(|_| ())
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Déchiffre une enveloppe reçue (session existante ou SessionRequest
+    /// X3DH v2) et met à jour les vues des groupes.
+    pub fn receive(&self, envelope: Vec<u8>, now: u64) -> Result<()> {
+        let envelope = Envelope::from_bytes(&envelope)
+            .map_err(|err| DringError::Invalid(err.to_string()))?;
+        self.lock()
+            .receive(&envelope, now)
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Messages déchiffrés en attente (moteur et relais).
+    pub fn pending_messages(&self, now: u64) -> Vec<PendingMessage> {
+        self.lock()
+            .pending_messages(now)
+            .into_iter()
+            .map(|msg| {
+                let group = if msg.ciphertext.first() == Some(&groups::GROUP_TAG) {
+                    groups::decode(&msg.ciphertext).ok().map(|view| GroupMessageData {
+                        group_id: hex(&view.group_id),
+                        seq: view.seq,
+                        name: view.name,
+                        members: view.members.iter().map(|m| hex(m)).collect(),
+                    })
+                } else {
+                    None
+                };
+                PendingMessage {
+                    id: msg.id,
+                    sender: hex(&msg.sender),
+                    text: String::from_utf8_lossy(&msg.ciphertext).into_owned(),
+                    group,
+                }
+            })
+            .collect()
+    }
+
+    /// Enveloppes à transmettre maintenant (transport au choix de
+    /// l'application : WebSocket, BLE, LoRa, synchro d'appareils).
+    pub fn transmissions_due(&self, now: u64) -> Vec<Vec<u8>> {
+        self.lock()
+            .transmissions_due(now)
+            .into_iter()
+            .map(|envelope| envelope.to_bytes())
+            .collect()
+    }
+
+    /// Confirme l'envoi d'une enveloppe (retire-la de la file).
+    pub fn mark_sent(&self, id: u64) -> bool {
+        self.lock().mark_sent(id)
+    }
+
+    /// Programme une nouvelle tentative (backoff côté moteur).
+    pub fn mark_failed(&self, id: u64, now: u64) {
+        self.lock().mark_failed(id, now);
+    }
+
+    /// Acquitte la réception d'un message (destinataire).
+    pub fn acknowledge(&self, id: u64) -> bool {
+        self.lock().acknowledge(id)
+    }
+
+    /// Crée un groupe parmi les contacts (le créateur est ajouté
+    /// automatiquement) ; renvoie son identifiant (hex).
+    pub fn create_group(&self, name: String, members: Vec<String>) -> Result<String> {
+        let members = members
+            .iter()
+            .map(|m| unhex32(m))
+            .collect::<Result<Vec<_>>>()?;
+        let id = self
+            .lock()
+            .create_group(&name, &members)
+            .map_err(|err| DringError::Engine(err.to_string()))?;
+        Ok(hex(&id))
+    }
+
+    /// Réenregistre un groupe connu (les groupes du moteur sont en
+    /// mémoire volatile) ; la vue des membres sera remise à jour par les
+    /// prochains messages reçus.
+    pub fn restore_group(&self, group_id: String, name: String, members: Vec<String>) -> Result<()> {
+        let group_id = unhex32(&group_id)?;
+        let members = members
+            .iter()
+            .map(|m| unhex32(m))
+            .collect::<Result<Vec<_>>>()?;
+        self.lock().restore_group(group_id, name, members);
+        Ok(())
+    }
+
+    /// Groupes connus, triés par nom.
+    pub fn groups(&self) -> Vec<GroupSummary> {
+        self.lock()
+            .groups()
+            .into_iter()
+            .map(|(id, name, members)| GroupSummary {
+                id: hex(&id),
+                name: name.to_string(),
+                members: members.iter().map(|m| hex(m)).collect(),
+            })
+            .collect()
+    }
+}
+
+impl DringEngine {
+    fn lock(&self) -> std::sync::MutexGuard<'_, CoreEngine> {
+        self.inner.lock().expect("moteur corrompu")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deux moteurs liés (bundles vérifiés dans les deux sens).
+    fn engine_pair() -> (DringEngine, DringEngine) {
+        let alice = DringEngine::new();
+        let bob = DringEngine::new();
+        alice.add_contact_json(bob.bundle_json()).unwrap();
+        bob.add_contact_json(alice.bundle_json()).unwrap();
+        (alice, bob)
+    }
+
+    #[test]
+    fn roundtrip_pairwise() {
+        let (alice, bob) = engine_pair();
+        alice.send(bob.identity(), "salut bob".into(), 1000).unwrap();
+        let due = alice.transmissions_due(1000);
+        assert_eq!(due.len(), 1);
+        bob.receive(due[0].clone(), 1000).unwrap();
+        let pending = bob.pending_messages(1000);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].text, "salut bob");
+        assert_eq!(pending[0].sender, alice.identity());
+        assert!(pending[0].group.is_none());
+    }
+
+    #[test]
+    fn from_secrets_keeps_identity() {
+        let alice = DringEngine::new();
+        let clone = DringEngine::from_secrets(alice.identity_secret(), alice.dh_secret()).unwrap();
+        assert_eq!(alice.identity(), clone.identity());
+        assert_eq!(alice.bundle_json(), clone.bundle_json());
+    }
+
+    #[test]
+    fn invalid_bundle_rejected() {
+        let alice = DringEngine::new();
+        assert!(alice.add_contact_json("{\"identity\":\"00\"}".into()).is_err());
+        assert!(alice.add_contact_json("pas du json".into()).is_err());
+    }
+
+    #[test]
+    fn group_fanout_and_discovery() {
+        let alice = DringEngine::new();
+        let bob = DringEngine::new();
+        let carol = DringEngine::new();
+        bob.add_contact_json(alice.bundle_json()).unwrap();
+        carol.add_contact_json(alice.bundle_json()).unwrap();
+        let gid = alice
+            .create_group("équipe".into(), vec![bob.identity(), carol.identity()])
+            .unwrap();
+        alice.send_group(gid.clone(), "premier message du groupe".into(), 2000).unwrap();
+        let due = alice.transmissions_due(2000);
+        assert_eq!(due.len(), 2);
+        // Chaque enveloppe n'est livrée qu'à son destinataire.
+        for bytes in &due {
+            let envelope = Envelope::from_bytes(bytes).unwrap();
+            if envelope.recipient == unhex32(&bob.identity()).unwrap() {
+                bob.receive(bytes.clone(), 2000).unwrap();
+            } else {
+                carol.receive(bytes.clone(), 2000).unwrap();
+            }
+        }
+        let pending = bob.pending_messages(2000);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].text, "premier message du groupe");
+        assert_eq!(pending[0].sender, alice.identity());
+        let group = pending[0].group.as_ref().expect("message de groupe");
+        assert_eq!(group.group_id, gid);
+        assert_eq!(group.name, "équipe");
+        assert_eq!(group.members.len(), 3);
+        // Découverte : carol voit le groupe sans le connaître avant.
+        let groups = carol.groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].id, gid);
+        assert_eq!(groups[0].name, "équipe");
+        assert_eq!(groups[0].members.len(), 3);
+    }
+
+    #[test]
+    fn restore_group_then_send() {
+        let (alice, bob) = engine_pair();
+        let gid = alice.create_group("voisins".into(), vec![bob.identity()]).unwrap();
+        // Moteur reconstruit depuis les secrets : les groupes sont perdus.
+        let clone = DringEngine::from_secrets(alice.identity_secret(), alice.dh_secret()).unwrap();
+        clone.add_contact_json(bob.bundle_json()).unwrap();
+        assert!(clone.groups().is_empty());
+        clone
+            .restore_group(gid.clone(), "voisins".into(), vec![alice.identity(), bob.identity()])
+            .unwrap();
+        clone.send_group(gid, "après restauration".into(), 3000).unwrap();
+        let due = clone.transmissions_due(3000);
+        assert_eq!(due.len(), 1);
+        bob.receive(due[0].clone(), 3000).unwrap();
+        let pending = bob.pending_messages(3000);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].text, "après restauration");
+        assert_eq!(pending[0].group.as_ref().unwrap().name, "voisins");
+    }
+
+    #[test]
+    fn envelope_failure_marks_retry() {
+        let (alice, bob) = engine_pair();
+        alice.send(bob.identity(), "à transmettre".into(), 1000).unwrap();
+        let due = alice.transmissions_due(1000);
+        let id = Envelope::from_bytes(&due[0]).unwrap().id;
+        assert!(alice.mark_failed(id, 1001));
+        // Rien n'est parti : l'enveloppe reste due au prochain tick.
+        let due2 = alice.transmissions_due(1002);
+        assert_eq!(due2.len(), 1);
+        assert!(alice.mark_sent(Envelope::from_bytes(&due2[0]).unwrap().id));
+        assert!(!alice.transmissions_due(1003).iter().any(|bytes| Envelope::from_bytes(bytes).unwrap().id == id));
+    }
+}

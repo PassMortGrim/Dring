@@ -11,6 +11,13 @@ Squelette du client Android Dring. Implémentation planifiée :
   pour les notifications (alternative souveraine à FCM).
 - **Appels** : WebRTC natif (libwebrtc), média DTLS-SRTP.
 
+## Moteur natif (fait)
+
+Le crate `core/android` expose le moteur Rust aux clients Android via
+UniFFI (objet `DringEngine`, bindings Kotlin générés) : compilation avec
+`scripts/android-build.sh` (cargo-ndk), détails dans `core/android/README.md`.
+Tests terrain BLE/LoRa : `docs/tests-terrain.md` et `scripts/`.
+
 ## Compilation (une fois le code en place)
 
 ```bash
