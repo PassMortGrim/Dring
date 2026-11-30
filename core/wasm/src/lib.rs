@@ -57,6 +57,20 @@ fn now_secs() -> u64 {
     (js_sys::Date::now() / 1000.0) as u64
 }
 
+/// Bundle public sérialisé (X3DH complet : Signed PreKey + One-Time PreKey).
+fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
+    json!({
+        "identity": hex(&bundle.identity),
+        "dhStatic": hex(&bundle.dh_static),
+        "signature": hex(&bundle.signature),
+        "signedPrekey": hex(&bundle.signed_prekey),
+        "signedPrekeySignature": hex(&bundle.signed_prekey_signature),
+        "oneTimePrekey": bundle.one_time_prekey.map(|(k, _)| hex(&k)),
+        // Identifiant en chaîne décimale : un u64 peut dépasser 2^53.
+        "oneTimePrekeyId": bundle.one_time_prekey.map(|(_, id)| id.to_string()),
+    })
+}
+
 /// Crée un moteur ; renvoie { handle, identity, dhStatic, signature }.
 #[wasm_bindgen]
 pub fn engine_create() -> String {
@@ -64,27 +78,15 @@ pub fn engine_create() -> String {
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
     let bundle = engine.bundle();
     ENGINES.lock().expect("moteurs").insert(handle, engine);
-    json!({
-        "handle": handle,
-        "identity": hex(&bundle.identity),
-        "dhStatic": hex(&bundle.dh_static),
-        "signature": hex(&bundle.signature),
-    })
-    .to_string()
+    let mut value = bundle_to_json(&bundle);
+    value["handle"] = json!(handle);
+    value.to_string()
 }
 
 /// Bundle public du moteur (à partager par QR code ou lien).
 #[wasm_bindgen]
 pub fn engine_bundle(handle: u32) -> Result<String, JsError> {
-    with_engine(handle, |e| {
-        let bundle = e.bundle();
-        Ok(json!({
-            "identity": hex(&bundle.identity),
-            "dhStatic": hex(&bundle.dh_static),
-            "signature": hex(&bundle.signature),
-        })
-        .to_string())
-    })
+    with_engine(handle, |e| Ok(bundle_to_json(&e.bundle()).to_string()))
 }
 
 /// Identité locale (hex).
@@ -103,13 +105,9 @@ pub fn engine_restore(identity_secret: String, dh_secret: String) -> Result<Stri
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
     let bundle = engine.bundle();
     ENGINES.lock().expect("moteurs").insert(handle, engine);
-    Ok(json!({
-        "handle": handle,
-        "identity": hex(&bundle.identity),
-        "dhStatic": hex(&bundle.dh_static),
-        "signature": hex(&bundle.signature),
-    })
-    .to_string())
+    let mut value = bundle_to_json(&bundle);
+    value["handle"] = json!(handle);
+    Ok(value.to_string())
 }
 
 /// Clé privée d'identité Ed25519 (hex) : à persister côté client uniquement,
@@ -132,13 +130,44 @@ pub fn engine_add_contact(
     identity: String,
     dh_static: String,
     signature: String,
+    signed_prekey: Option<String>,
+    signed_prekey_signature: Option<String>,
+    one_time_prekey: Option<String>,
+    one_time_prekey_id: Option<String>,
 ) -> Result<(), JsError> {
+    let signature = unhex(&signature)?
+        .try_into()
+        .map_err(|_| JsError::new("signature : 64 octets attendus"))?;
+    let (spk, spk_sig) = match (signed_prekey, signed_prekey_signature) {
+        (Some(spk), Some(sig)) => (
+            unhex32(&spk)?,
+            unhex(&sig)?
+                .try_into()
+                .map_err(|_| JsError::new("signature du Signed PreKey : 64 octets attendus"))?,
+        ),
+        // Ancien bundle v1 (sans prekeys) : X3DH complet exige un Signed
+        // PreKey, le contact doit re-partager son bundle dring:v2.
+        (None, None) => {
+            return Err(JsError::new("bundle sans Signed PreKey : format dring:v2 requis"))
+        }
+        _ => return Err(JsError::new("Signed PreKey incomplet")),
+    };
+    let one_time = match (one_time_prekey, one_time_prekey_id) {
+        (Some(key), Some(id)) => {
+            let id = u64::from_str_radix(id.trim(), 10)
+                .map_err(|_| JsError::new("identifiant de One-Time PreKey invalide"))?;
+            Some((unhex32(&key)?, id))
+        }
+        (None, None) => None,
+        _ => return Err(JsError::new("One-Time PreKey incomplète")),
+    };
     let bundle = IdentityBundle {
         identity: unhex32(&identity)?,
         dh_static: unhex32(&dh_static)?,
-        signature: unhex(&signature)?
-            .try_into()
-            .map_err(|_| JsError::new("signature : 64 octets attendus"))?,
+        signature,
+        signed_prekey: spk,
+        signed_prekey_signature: spk_sig,
+        one_time_prekey: one_time,
     };
     with_engine(handle, |e| {
         e.add_contact(bundle)

@@ -43,8 +43,26 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
       return JSON.parse(wasm.engine_bundle(handle.id));
     },
 
-    addContact(handle, identity, dhStatic, signature) {
-      wasm.engine_add_contact(handle.id, identity, dhStatic, signature);
+    addContact(
+      handle,
+      identity,
+      dhStatic,
+      signature,
+      signedPrekey,
+      signedPrekeySignature,
+      oneTimePrekey,
+      oneTimePrekeyId
+    ) {
+      wasm.engine_add_contact(
+        handle.id,
+        identity,
+        dhStatic,
+        signature,
+        signedPrekey ?? null,
+        signedPrekeySignature ?? null,
+        oneTimePrekey ?? null,
+        oneTimePrekeyId ?? null
+      );
     },
 
     send(handle, peerIdentity, text) {

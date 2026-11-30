@@ -42,7 +42,11 @@ export function createDemoBridge(): DringBridge {
       return {
         identity: this.myIdentity(handle),
         dhStatic: randomHex(32),
-        signature: randomHex(64)
+        signature: randomHex(64),
+        signedPrekey: randomHex(32),
+        signedPrekeySignature: randomHex(64),
+        oneTimePrekey: randomHex(32),
+        oneTimePrekeyId: '1'
       };
     },
 

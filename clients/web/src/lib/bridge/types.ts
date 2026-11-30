@@ -16,6 +16,12 @@ export interface IdentityBundleJson {
   identity: string;
   dhStatic: string;
   signature: string;
+  /** Signed PreKey publique, signée par l'identité (format dring:v2). */
+  signedPrekey?: string;
+  signedPrekeySignature?: string;
+  /** One-Time PreKey proposée (publique) + identifiant décimal (chaîne). */
+  oneTimePrekey?: string | null;
+  oneTimePrekeyId?: string | null;
 }
 
 /** Secrets de clés du moteur, à persister côté client uniquement. */
@@ -31,7 +37,16 @@ export interface DringBridge {
   myBundle(handle: EngineHandle): IdentityBundleJson;
   /** Identité du contact simulé (bridge de démonstration uniquement). */
   botIdentity?(handle: EngineHandle): string;
-  addContact(handle: EngineHandle, identity: string, dhStatic: string, signature: string): void;
+  addContact(
+    handle: EngineHandle,
+    identity: string,
+    dhStatic: string,
+    signature: string,
+    signedPrekey?: string | null,
+    signedPrekeySignature?: string | null,
+    oneTimePrekey?: string | null,
+    oneTimePrekeyId?: string | null
+  ): void;
   /** Chiffre et met en file ; renvoie l'enveloppe (hex) à transmettre. */
   send(handle: EngineHandle, peerIdentity: string, text: string): string;
   /** Traite une enveloppe reçue du transport. */
