@@ -775,7 +775,7 @@ mod tests {
 
     #[test]
     fn group_restore_after_engine_reload() {
-        let (mut alice, mut bob, _carol) = linked_trio();
+        let (mut alice, mut bob, carol) = linked_trio();
         let gid = alice
             .create_group("équipe", &[bob.identity(), carol.identity()])
             .unwrap();
