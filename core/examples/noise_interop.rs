@@ -44,7 +44,14 @@ fn main() {
 
     let params: snow::params::NoiseParams =
         "Noise_XX_25519_ChaChaPoly_SHA256".parse().expect("params");
-    let mut hs = snow::Builder::new(params).build_responder().expect("handshake");
+    // snow exige la clé statique locale du répondeur (cf. noise_session.rs).
+    let kp = snow::Builder::new(params.clone())
+        .generate_keypair()
+        .expect("keypair statique");
+    let mut hs = snow::Builder::new(params)
+        .local_private_key(&kp.private)
+        .build_responder()
+        .expect("handshake");
     let mut buf = vec![0u8; 65535];
 
     // Message 1 (-> e).
