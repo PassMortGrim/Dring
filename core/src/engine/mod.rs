@@ -350,7 +350,7 @@ impl DringEngine {
             group_id: *group_id,
             seq,
             sender: me,
-            members,
+            members: members.clone(),
             name,
             text: text.to_vec(),
         });
@@ -705,7 +705,7 @@ mod tests {
         let gid = alice
             .create_group("équipe", &[bob.identity(), carol.identity()])
             .unwrap();
-        let envelopes = alice.send_group(&gid, b"bonjour à tous", 1000).unwrap();
+        let envelopes = alice.send_group(&gid, b"bonjour a tous", 1000).unwrap();
         assert_eq!(envelopes.len(), 2);
         deliver(&mut bob, &envelopes, 1000);
         deliver(&mut carol, &envelopes, 1000);
@@ -721,7 +721,7 @@ mod tests {
         let messages = bob.pending_messages(1000);
         let view = DringEngine::decode_group_message(&messages[0].ciphertext).unwrap();
         assert_eq!(view.sender, alice.identity());
-        assert_eq!(view.text, b"bonjour à tous");
+        assert_eq!(view.text, b"bonjour a tous");
 
         // Réponse de Bob : Alice et Carol reçoivent, seq de l'émetteur à 0.
         let replies = bob.send_group(&gid, b"salut", 1001).unwrap();
@@ -736,7 +736,7 @@ mod tests {
         assert_eq!(seen.text, b"salut");
 
         // Deuxième message d'Alice : seq incrémentée.
-        let second = alice.send_group(&gid, b"deuxième", 1002).unwrap();
+        let second = alice.send_group(&gid, b"deuxieme", 1002).unwrap();
         deliver(&mut bob, &second, 1002);
         let view = DringEngine::decode_group_message(
             &bob.pending_messages(1002).last().unwrap().ciphertext,
