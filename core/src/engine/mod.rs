@@ -337,6 +337,14 @@ impl DringEngine {
         Ok(id)
     }
 
+    /// Réenregistre un groupe connu (restauration client : l'état groupes
+    /// du moteur est en mémoire volatile). La vue des membres sera remise à
+    /// jour par les prochains messages reçus.
+    pub fn restore_group(&mut self, id: [u8; 32], name: String, members: Vec<[u8; 32]>) {
+        self.groups
+            .insert(id, Group { id, name, members, next_seq: 0 });
+    }
+
     /// Chiffre un message de groupe pour chaque membre (fan-out pairwise) :
     /// une enveloppe par membre, SessionRequest (X3DH) ou Data (ratchet)
     /// selon l'état de la session.
@@ -763,5 +771,31 @@ mod tests {
             alice.send_group(&[0u8; 32], b"x", 1000),
             Err(EngineError::UnknownGroup)
         ));
+    }
+
+    #[test]
+    fn group_restore_after_engine_reload() {
+        let (alice, mut bob, mut carol) = linked_trio();
+        let gid = alice
+            .create_group("équipe", &[bob.identity(), carol.identity()])
+            .unwrap();
+        // Moteur reconstruit depuis les clés (client web : IndexedDB) : les
+        // groupes sont en mémoire volatile, on les réenregistre à l'identique.
+        let mut alice2 = DringEngine::from_keys(
+            alice.identity_secret_bytes(),
+            alice.dh_secret_bytes(),
+        );
+        alice2.add_contact(bob.bundle()).unwrap();
+        alice2.add_contact(carol.bundle()).unwrap();
+        let mut members = vec![alice.identity(), bob.identity(), carol.identity()];
+        members.sort_unstable();
+        alice2.restore_group(gid, "équipe".into(), members);
+        let envelopes = alice2.send_group(&gid, b"apres restauration", 2000).unwrap();
+        assert_eq!(envelopes.len(), 2);
+        deliver(&mut bob, &envelopes, 2000);
+        let view = DringEngine::decode_group_message(&bob.pending_messages(2000)[0].ciphertext).unwrap();
+        assert_eq!(view.group_id, gid);
+        assert_eq!(view.sender, alice.identity());
+        assert_eq!(view.text, b"apres restauration");
     }
 }

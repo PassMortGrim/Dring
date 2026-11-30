@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use dring_core::crypto::keys;
+use dring_core::engine::groups;
 use dring_core::engine::{DringEngine, IdentityBundle};
 use dring_core::noise_session::{NoiseHandshake, NoiseSession};
 use dring_core::sync::envelope::Envelope;
@@ -201,7 +202,8 @@ pub fn engine_receive(handle: u32, envelope_hex: String, now: Option<u64>) -> Re
     })
 }
 
-/// Messages déchiffrés en attente : [{ id, sender, text }].
+/// Messages déchiffrés en attente : [{ id, sender, text, group? }] —
+/// le champ group porte le message de groupe décodé (fan-out pairwise).
 #[wasm_bindgen]
 pub fn engine_pending(handle: u32, now: Option<u64>) -> Result<String, JsError> {
     let now = now.unwrap_or_else(now_secs);
@@ -210,6 +212,24 @@ pub fn engine_pending(handle: u32, now: Option<u64>) -> Result<String, JsError> 
             .pending_messages(now)
             .into_iter()
             .map(|msg| {
+                // Payload de groupe (fan-out pairwise) : décodé ici pour que
+                // le client n'ait pas à manipuler le format binaire.
+                if msg.ciphertext.first() == Some(&groups::GROUP_TAG) {
+                    if let Ok(view) = groups::decode(&msg.ciphertext) {
+                        let members: Vec<String> = view.members.iter().map(|m| hex(m)).collect();
+                        return json!({
+                            "id": msg.id,
+                            "sender": hex(&msg.sender),
+                            "text": String::from_utf8_lossy(&view.text),
+                            "group": {
+                                "groupId": hex(&view.group_id),
+                                "seq": view.seq,
+                                "name": view.name,
+                                "members": members,
+                            },
+                        });
+                    }
+                }
                 json!({
                     "id": msg.id,
                     "sender": hex(&msg.sender),
@@ -253,6 +273,82 @@ pub fn engine_mark_failed(handle: u32, id: u64) -> bool {
         Ok(true)
     })
     .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
+// Groupes : fan-out pairwise (v0, cf. core/src/engine/groups.rs).
+// ---------------------------------------------------------------------------
+
+/// Crée un groupe local ; renvoie { groupId }. `members` est un tableau JSON
+/// d'identités hexadécimales (contacts existants) : le créateur est ajouté
+/// automatiquement par le moteur.
+#[wasm_bindgen]
+pub fn engine_create_group(handle: u32, name: String, members: String) -> Result<String, JsError> {
+    let parsed: Vec<String> =
+        serde_json::from_str(&members).map_err(|_| JsError::new("tableau JSON d'identités attendu"))?;
+    let members: Vec<[u8; 32]> = parsed
+        .iter()
+        .map(|m| unhex32(m))
+        .collect::<Result<Vec<_>, _>>()?;
+    with_engine(handle, |e| {
+        let id = e
+            .create_group(&name, &members)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(json!({ "groupId": hex(&id) }).to_string())
+    })
+}
+
+/// Réenregistre un groupe connu (restauration client : l'état groupes du
+/// moteur est en mémoire volatile). Mêmes membres que la vue locale.
+#[wasm_bindgen]
+pub fn engine_restore_group(handle: u32, group_id: String, name: String, members: String) -> Result<(), JsError> {
+    let group_id = unhex32(&group_id)?;
+    let parsed: Vec<String> =
+        serde_json::from_str(&members).map_err(|_| JsError::new("tableau JSON d'identités attendu"))?;
+    let members: Vec<[u8; 32]> = parsed
+        .iter()
+        .map(|m| unhex32(m))
+        .collect::<Result<Vec<_>, _>>()?;
+    with_engine(handle, |e| {
+        e.restore_group(group_id, name, members);
+        Ok(())
+    })
+}
+
+/// Groupes connus, triés par nom : [{ id, name, members }].
+#[wasm_bindgen]
+pub fn engine_groups(handle: u32) -> Result<String, JsError> {
+    with_engine(handle, |e| {
+        let list: Vec<_> = e
+            .groups()
+            .into_iter()
+            .map(|(id, name, members)| {
+                let hex_members: Vec<String> = members.iter().map(|m| hex(m)).collect();
+                json!({
+                    "id": hex(&id),
+                    "name": name,
+                    "members": hex_members,
+                })
+            })
+            .collect();
+        Ok(json!(list).to_string())
+    })
+}
+
+/// Chiffre un message de groupe pour chaque membre (fan-out pairwise) ;
+/// renvoie les enveloppes (tableau JSON d'hex). Elles sont aussi en file
+/// d'envoi (due) pour le transport choisi.
+#[wasm_bindgen]
+pub fn engine_send_group(handle: u32, group_id: String, text: String, now: Option<u64>) -> Result<String, JsError> {
+    let group_id = unhex32(&group_id)?;
+    let now = now.unwrap_or_else(now_secs);
+    with_engine(handle, |e| {
+        let envelopes = e
+            .send_group(&group_id, text.as_bytes(), now)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        let hexes: Vec<String> = envelopes.iter().map(|envelope| hex(&envelope.to_bytes())).collect();
+        Ok(json!(hexes).to_string())
+    })
 }
 
 // ---------------------------------------------------------------------------

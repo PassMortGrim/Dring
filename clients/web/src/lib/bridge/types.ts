@@ -10,6 +10,27 @@ export interface PendingMessage {
   /** Identité Ed25519 de l'émetteur (hex). */
   sender: string;
   text: string;
+  /** Message de groupe décodé par le moteur (fan-out pairwise). */
+  group?: GroupMessageJson;
+}
+
+/** Message de groupe décodé par le moteur. */
+export interface GroupMessageJson {
+  /** Identifiant du groupe (hex). */
+  groupId: string;
+  /** Numéro de séquence émis par l'expéditeur dans ce groupe. */
+  seq: number;
+  /** Nom du groupe (vue de l'expéditeur). */
+  name: string;
+  /** Vue complète des membres, expéditeur inclus (hex). */
+  members: string[];
+}
+
+/** Groupe connu du moteur. */
+export interface GroupInfo {
+  id: string;
+  name: string;
+  members: string[];
 }
 
 export interface IdentityBundleJson {
@@ -57,6 +78,14 @@ export interface DringBridge {
   due(handle: EngineHandle): string[];
   markSent(handle: EngineHandle, id: number): void;
   markFailed(handle: EngineHandle, id: number): void;
+  /** Réenregistre un groupe connu (restauration du moteur). */
+  restoreGroup?(handle: EngineHandle, groupId: string, name: string, members: string[]): void;
+  /** Crée un groupe local ; renvoie son identifiant (hex). */
+  createGroup?(handle: EngineHandle, name: string, members: string[]): string;
+  /** Groupes connus du moteur. */
+  groups?(handle: EngineHandle): GroupInfo[];
+  /** Chiffre un message de groupe pour chaque membre (fan-out pairwise). */
+  sendGroup?(handle: EngineHandle, groupId: string, text: string): string[];
   /** Secrets de clés à persister (IndexedDB) ; null en mode démo. */
   engineSecrets?(handle: EngineHandle): EngineSecrets | null;
   /** Restaure un moteur depuis des clés persistées ; null si indisponible. */

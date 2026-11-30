@@ -5,7 +5,7 @@
   import { applyMode, mode, peerId, relayPubkey, relayUrl, remotePeerId, signalBase, theme } from '$lib/stores';
   import { createDemoBridge } from '$lib/bridge/demo';
   import { createWasmBridge } from '$lib/bridge/wasm';
-  import type { DringBridge, EngineHandle, IdentityBundleJson, PendingMessage } from '$lib/bridge/types';
+  import type { DringBridge, EngineHandle, GroupInfo, GroupMessageJson, IdentityBundleJson, PendingMessage } from '$lib/bridge/types';
   import { RelayClient, envelopeIdFromHex, type RelayStatus } from '$lib/transport/relay';
   import { P2PClient, type P2pStatus } from '$lib/transport/webrtc';
   import { BleClient, bleSupported, type BleStatus } from '$lib/transport/ble';
@@ -18,6 +18,8 @@
     sender: string;
     peer: string;
     text: string;
+    /** Identifiant de groupe si le message appartient à un groupe. */
+    group?: string;
   }
 
   interface SavedContact {
@@ -44,6 +46,10 @@
   let bundleJson = '{}';
   let draft = '';
   let activeContact = '';
+  let activeGroup = '';
+  let groups: GroupInfo[] = [];
+  let groupName = '';
+  let groupMembers: string[] = [];
   let contactError = '';
   let contactIdentity = '';
   let contactDh = '';
@@ -93,10 +99,10 @@
   let scanTimer: ReturnType<typeof setInterval> | null = null;
   const scanSupported = typeof window !== 'undefined' && 'BarcodeDetector' in window;
 
-  /** Fil visible : messages du contact actif, dans l'ordre. */
-  $: thread = history
-    .filter((m) => m.peer === activeContact)
-    .sort((a, b) => a.id - b.id);
+  /** Fil visible : messages du contact ou du groupe actif, dans l'ordre. */
+  $: thread = activeGroup
+    ? history.filter((m) => m.group === activeGroup).sort((a, b) => a.id - b.id)
+    : history.filter((m) => m.peer === activeContact && !m.group).sort((a, b) => a.id - b.id);
 
   /** Détecte une copie de synchro inter-appareils dans un texte reçu. */
   function parseSyncText(text: string): SyncPayload | null {
@@ -145,6 +151,36 @@
     }
   }
 
+  /** Découverte ou mise à jour d'un groupe reçu (vue de l'expéditeur). */
+  function upsertGroup(message: GroupMessageJson) {
+    const members = [...message.members].sort();
+    const existing = groups.find((g) => g.id === message.groupId);
+    if (existing) {
+      if (existing.name === message.name && existing.members.join() === members.join()) return;
+      groups = groups.map((g) => (g.id === message.groupId ? { ...g, name: message.name, members } : g));
+    } else {
+      groups = [...groups, { id: message.groupId, name: message.name, members }];
+    }
+    void kvSet('groups', groups);
+  }
+
+  /** Crée un groupe local parmi les contacts sélectionnés. */
+  function createGroup() {
+    contactError = '';
+    if (!bridge?.createGroup || !engine || !groupName.trim() || groupMembers.length === 0) return;
+    try {
+      const id = bridge.createGroup(engine, groupName.trim(), groupMembers);
+      groups = [...groups, { id, name: groupName.trim(), members: [myIdentity, ...groupMembers].sort() }];
+      void kvSet('groups', groups);
+      activeGroup = id;
+      activeContact = '';
+      groupName = '';
+      groupMembers = [];
+    } catch (e) {
+      contactError = 'Groupe impossible : ' + (e as Error).message;
+    }
+  }
+
   function mergePending() {
     if (!bridge || !engine) return;
     const known = new Set(history.map((m) => m.sender + ':' + m.id));
@@ -164,6 +200,10 @@
           continue;
         }
         rememberSync(key);
+      } else if (m.group) {
+        // Message de groupe : découverte/mise à jour de la vue locale (pas
+        // de copie de synchro : le fan-out pairwise livre déjà chaque appareil).
+        upsertGroup(m.group);
       } else if (m.sender !== myIdentity) {
         // Message d'un contact : copie chiffrée vers les autres appareils.
         mirrorToDevices(m.text, m.sender, 'in');
@@ -173,7 +213,9 @@
           ? sync.dir === 'out'
             ? { id: m.id, sender: myIdentity, peer: sync.thread, text: sync.text }
             : { id: m.id, sender: sync.thread, peer: sync.thread, text: sync.text }
-          : { id: m.id, sender: m.sender, peer: m.sender, text: m.text }
+          : m.group
+            ? { id: m.id, sender: m.sender, peer: 'g:' + m.group.groupId, group: m.group.groupId, text: m.text }
+            : { id: m.id, sender: m.sender, peer: m.sender, text: m.text }
       );
     }
     if (fresh.length > 0) {
@@ -252,6 +294,18 @@
 
     history = (await kvGet<HistoryEntry[]>('history')) ?? [];
     seenSync = (await kvGet<string[]>('sync-seen')) ?? [];
+    // Groupes persistés : réenregistrés dans le moteur restauré (l'état
+    // groupes du moteur est en mémoire volatile).
+    groups = (await kvGet<GroupInfo[]>('groups')) ?? [];
+    if (bridge.restoreGroup) {
+      for (const g of groups) {
+        try {
+          bridge.restoreGroup(engine, g.id, g.name, g.members);
+        } catch {
+          // groupe invalide : ignoré, il sera découvert à la première réception
+        }
+      }
+    }
     activeContact = contacts[0]?.bundle.identity ?? '';
     if (!$peerId) peerId.set(crypto.randomUUID());
 
@@ -585,8 +639,13 @@
   }
 
   function send() {
-    if (!bridge || !engine || !draft.trim() || !activeContact) return;
+    if (!bridge || !engine || !draft.trim()) return;
     const text = draft.trim();
+    if (activeGroup && bridge.sendGroup) {
+      sendGroupMessage(text);
+      return;
+    }
+    if (!activeContact) return;
     try {
       const hex = bridge.send(engine, activeContact, text);
       draft = '';
@@ -610,6 +669,23 @@
       void syncP2p();
     } catch (e) {
       contactError = 'Envoi impossible : ' + (e as Error).message;
+    }
+  }
+
+  /** Envoi dans un groupe : fan-out pairwise, une enveloppe par membre. */
+  function sendGroupMessage(text: string) {
+    if (!bridge?.sendGroup || !engine || !activeGroup) return;
+    try {
+      bridge.sendGroup(engine, activeGroup, text);
+      draft = '';
+      history = [...history, { id: Date.now(), sender: myIdentity, peer: 'g:' + activeGroup, group: activeGroup, text }].slice(-HISTORY_LIMIT);
+      void kvSet('history', history);
+      setTimeout(refresh, 800);
+      void syncRelay();
+      void syncP2p();
+      void syncBle();
+    } catch (e) {
+      contactError = 'Envoi groupe impossible : ' + (e as Error).message;
     }
   }
 
@@ -647,7 +723,7 @@
           <li>
             <button
               class:active={contact.bundle.identity === activeContact}
-              on:click={() => { activeContact = contact.bundle.identity; refresh(); }}
+              on:click={() => { activeContact = contact.bundle.identity; activeGroup = ''; refresh(); }}
             >
               {contact.label}
             </button>
@@ -700,6 +776,43 @@
         <p class="muted-note">
           Chaque appareil lié reçoit une copie chiffrée de vos messages
           (Double Ratchet vers sa propre clé) : vos fils se retrouvent partout.
+        </p>
+      {:else}
+        <p class="muted-note">Requiert le moteur WASM compilé.</p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>Groupes</h2>
+      {#if bridge?.kind === 'wasm' && bridge.createGroup}
+        <ul>
+          {#each groups as g (g.id)}
+            <li>
+              <button
+                class:active={g.id === activeGroup}
+                on:click={() => { activeGroup = g.id; activeContact = ''; refresh(); }}
+              >
+                {g.name} · {g.members.length}
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <details>
+          <summary>Créer un groupe (parmi vos contacts)</summary>
+          <input placeholder="Nom du groupe" bind:value={groupName} />
+          {#each contacts as c (c.bundle.identity)}
+            <label class="group-check">
+              <input type="checkbox" value={c.bundle.identity} bind:group={groupMembers} />
+              {c.label}
+            </label>
+          {/each}
+          <button on:click={createGroup}>Créer</button>
+        </details>
+        <p class="muted-note">
+          Fan-out pairwise : chaque message est chiffré séparément pour chaque
+          membre (Double Ratchet, X3DH à la première session). Un membre
+          découvre le groupe à la première réception ; ajoutez d'abord les
+          participants comme contacts.
         </p>
       {:else}
         <p class="muted-note">Requiert le moteur WASM compilé.</p>
@@ -808,7 +921,7 @@
   </aside>
 
   <main class="chat panel">
-    {#if activeContact}
+    {#if activeContact || activeGroup}
       <div class="messages">
         {#each thread as m (m.sender + ':' + m.id)}
           <div class="bubble" class:out={m.sender === myIdentity}>

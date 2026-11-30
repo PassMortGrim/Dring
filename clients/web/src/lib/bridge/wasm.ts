@@ -7,7 +7,7 @@
 // Tant que ce dossier n'existe pas, createWasmBridge renvoie null et
 // l'interface bascule en mode démonstration.
 
-import type { DringBridge, EngineHandle, IdentityBundleJson, PendingMessage } from './types';
+import type { DringBridge, EngineHandle, GroupInfo, IdentityBundleJson, PendingMessage } from './types';
 
 interface WasmEngineInfo {
   handle: number;
@@ -91,6 +91,25 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
 
     markFailed(handle, id) {
       wasm.engine_mark_failed(handle.id, id);
+    },
+
+    restoreGroup(handle, groupId, name, members) {
+      wasm.engine_restore_group(handle.id, groupId, name, JSON.stringify(members));
+    },
+
+    createGroup(handle, name, members): string {
+      const info = JSON.parse(
+        wasm.engine_create_group(handle.id, name, JSON.stringify(members))
+      ) as { groupId: string };
+      return info.groupId;
+    },
+
+    groups(handle): GroupInfo[] {
+      return JSON.parse(wasm.engine_groups(handle.id)) as GroupInfo[];
+    },
+
+    sendGroup(handle, groupId, text): string[] {
+      return JSON.parse(wasm.engine_send_group(handle.id, groupId, text)) as string[];
     },
 
     engineSecrets(handle) {
