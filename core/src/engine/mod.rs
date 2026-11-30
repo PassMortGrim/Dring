@@ -515,7 +515,7 @@ impl DringEngine {
     }
 
     /// Groupes connus, triés par nom : (id, nom, membres).
-    pub fn groups(&self) -> Vec<([u8; 32], &str, Vec<[u8; 32]>)> {
+    pub fn groups(&self) -> Vec<groups::GroupSummary<'_>> {
         let mut out: Vec<_> = self
             .groups
             .values()

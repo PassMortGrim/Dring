@@ -27,6 +27,9 @@ pub const GROUP_TAG: u8 = 0x10;
 /// Nombre maximal de membres encodable (champ d'un octet).
 pub const MAX_MEMBERS: usize = 255;
 
+/// Résumé d'un groupe : (identifiant, nom, membres triés).
+pub type GroupSummary<'a> = ([u8; 32], &'a str, Vec<[u8; 32]>);
+
 /// Vue locale d'un groupe.
 #[derive(Clone, Debug)]
 pub struct Group {
