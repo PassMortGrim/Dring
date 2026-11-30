@@ -121,8 +121,32 @@ jobs:
           exit $code
       - name: Test croisé Noise (snow <-> Go x/crypto)
         run: |
-          cargo build --manifest-path core/Cargo.toml --example noise_interop --features noise
-          cd backend && go mod tidy && go test ./internal/noise -run TestCrossNoise -v
+          set -o pipefail
+          set +e
+          cargo build --manifest-path core/Cargo.toml --example noise_interop --features noise 2>&1 | tee /tmp/noise-build.log
+          build=$?
+          if [ $build -ne 0 ]; then
+            echo "::error::build noise_interop échoué (code $build)"
+            tail -c 3000 /tmp/noise-build.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=tail-noise-build.txt,line=%d::%s\n", NR, $0 }'
+            exit $build
+          fi
+          cd backend
+          go mod tidy
+          go test ./internal/noise -run TestCrossNoise -v 2>&1 | tee /tmp/noise-cross.log
+          code=$?
+          echo "::notice::noise_bytes=$(wc -c < /tmp/noise-cross.log) code=$code"
+          if [ $code -ne 0 ]; then
+            tail -c 3000 /tmp/noise-cross.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=tail-noise-cross.txt,line=%d::%s\n", NR, $0 }'
+            cd "$GITHUB_WORKSPACE"
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics-noise
+            cp /tmp/noise-cross.log diag-noise-cross.log
+            git add -f diag-noise-cross.log
+            git commit -m "ci: log diag-noise-cross.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+            git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-noise || echo "::warning::push diag impossible"
+          fi
+          exit $code
         env:
           DRING_SNOW_HELPER: ${{ github.workspace }}/target/debug/examples/noise_interop
 
