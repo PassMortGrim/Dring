@@ -36,7 +36,7 @@ pub async fn serve(
             let id = identity.clone();
             let tx = tx.clone();
             tokio::spawn(async move {
-                if let Ok(mut ch) = channel::accept_channel(stream, &dh, &id).await {
+                if let Ok(ch) = channel::accept_channel(stream, &dh, &id).await {
                     let _ = tx.send(ch).await;
                 }
             });
