@@ -48,6 +48,10 @@
   let contactIdentity = '';
   let contactDh = '';
   let contactSig = '';
+  let contactSpk = '';
+  let contactSpkSig = '';
+  let contactOpk = '';
+  let contactOpkId = '';
   let pastePayload = '';
   let contacts: SavedContact[] = [];
   let history: HistoryEntry[] = [];
@@ -210,7 +214,16 @@
     const savedContacts = (await kvGet<SavedContact[]>('contacts')) ?? [];
     for (const c of savedContacts) {
       try {
-        bridge.addContact(engine, c.bundle.identity, c.bundle.dhStatic, c.bundle.signature);
+        bridge.addContact(
+          engine,
+          c.bundle.identity,
+          c.bundle.dhStatic,
+          c.bundle.signature,
+          c.bundle.signedPrekey ?? null,
+          c.bundle.signedPrekeySignature ?? null,
+          c.bundle.oneTimePrekey ?? null,
+          c.bundle.oneTimePrekeyId ?? null
+        );
         contacts.push(c);
       } catch {
         // contact invalide : ignoré
@@ -222,7 +235,16 @@
     devices = (await kvGet<SavedContact[]>('devices')) ?? [];
     for (const d of devices) {
       try {
-        bridge.addContact(engine, d.bundle.identity, d.bundle.dhStatic, d.bundle.signature);
+        bridge.addContact(
+          engine,
+          d.bundle.identity,
+          d.bundle.dhStatic,
+          d.bundle.signature,
+          d.bundle.signedPrekey ?? null,
+          d.bundle.signedPrekeySignature ?? null,
+          d.bundle.oneTimePrekey ?? null,
+          d.bundle.oneTimePrekeyId ?? null
+        );
       } catch {
         // appareil invalide : ignoré
       }
@@ -241,7 +263,7 @@
     });
     // QR du bundle public (format dring:v1:).
     bundlePayload = bundleToPayload(bridge.myBundle(engine));
-    qrDataUrl = await QRCode.toDataURL(bundlePayload, { width: 200, margin: 1 });
+    qrDataUrl = await QRCode.toDataURL(bundlePayload, { width: 240, margin: 1, errorCorrectionLevel: 'L' });
   });
 
   onDestroy(() => {
@@ -264,12 +286,16 @@
   function applyPayload(payload: string) {
     const bundle = parseBundlePayload(payload);
     if (!bundle) {
-      contactError = 'Bundle invalide : payload dring:v1 attendu.';
+      contactError = 'Bundle invalide : payload dring:v1/v2 attendu.';
       return false;
     }
     contactIdentity = bundle.identity;
     contactDh = bundle.dhStatic;
     contactSig = bundle.signature;
+    contactSpk = bundle.signedPrekey ?? '';
+    contactSpkSig = bundle.signedPrekeySignature ?? '';
+    contactOpk = bundle.oneTimePrekey ?? '';
+    contactOpkId = bundle.oneTimePrekeyId ?? '';
     contactError = '';
     return true;
   }
@@ -284,15 +310,32 @@
     if (pastePayload.trim() && !applyPayload(pastePayload)) return;
     const identity = contactIdentity.trim();
     try {
-      bridge.addContact(engine, identity, contactDh.trim(), contactSig.trim());
+      bridge.addContact(
+        engine,
+        identity,
+        contactDh.trim(),
+        contactSig.trim(),
+        contactSpk.trim() || null,
+        contactSpkSig.trim() || null,
+        contactOpk.trim() || null,
+        contactOpkId.trim() || null
+      );
       const contact: SavedContact = {
         label: shortHex(identity),
-        bundle: { identity, dhStatic: contactDh.trim(), signature: contactSig.trim() }
+        bundle: {
+          identity,
+          dhStatic: contactDh.trim(),
+          signature: contactSig.trim(),
+          signedPrekey: contactSpk.trim() || undefined,
+          signedPrekeySignature: contactSpkSig.trim() || undefined,
+          oneTimePrekey: contactOpk.trim() || undefined,
+          oneTimePrekeyId: contactOpkId.trim() || undefined
+        }
       };
       contacts = [...contacts, contact];
       void kvSet('contacts', contacts);
       activeContact = identity;
-      contactIdentity = contactDh = contactSig = pastePayload = '';
+      contactIdentity = contactDh = contactSig = contactSpk = contactSpkSig = contactOpk = contactOpkId = pastePayload = '';
     } catch (e) {
       contactError = 'Bundle invalide : ' + (e as Error).message;
     }
@@ -303,7 +346,7 @@
   function onDevicePaste() {
     deviceBundle = devicePayload.trim() ? parseBundlePayload(devicePayload) : null;
     if (devicePayload.trim() && !deviceBundle) {
-      contactError = 'Appareil : payload dring:v1 attendu.';
+      contactError = 'Appareil : payload dring:v1/v2 attendu.';
     }
   }
 
@@ -311,7 +354,16 @@
     contactError = '';
     if (!bridge || !engine || !deviceBundle) return;
     try {
-      bridge.addContact(engine, deviceBundle.identity, deviceBundle.dhStatic, deviceBundle.signature);
+      bridge.addContact(
+        engine,
+        deviceBundle.identity,
+        deviceBundle.dhStatic,
+        deviceBundle.signature,
+        deviceBundle.signedPrekey ?? null,
+        deviceBundle.signedPrekeySignature ?? null,
+        deviceBundle.oneTimePrekey ?? null,
+        deviceBundle.oneTimePrekeyId ?? null
+      );
       devices = [...devices, { label: shortHex(deviceBundle.identity), bundle: deviceBundle }];
       void kvSet('devices', devices);
       devicePayload = '';
@@ -617,8 +669,12 @@
           <button on:click={stopScan}>Arrêter le scan</button>
         {/if}
         <input placeholder="identité Ed25519 (hex 64)" bind:value={contactIdentity} />
-        <input placeholder="clé X25519 (hex 64)" bind:value={contactDh} />
+        <input placeholder="clé X25519 statique (hex 64)" bind:value={contactDh} />
         <input placeholder="signature (hex 128)" bind:value={contactSig} />
+        <input placeholder="Signed PreKey (hex 64)" bind:value={contactSpk} />
+        <input placeholder="signature du Signed PreKey (hex 128)" bind:value={contactSpkSig} />
+        <input placeholder="One-Time PreKey (hex 64, optionnel)" bind:value={contactOpk} />
+        <input placeholder="identifiant OPK (décimal, optionnel)" bind:value={contactOpkId} />
         {#if contactError}<p class="error">{contactError}</p>{/if}
         <button on:click={addContact}>Ajouter</button>
       </details>

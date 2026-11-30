@@ -72,8 +72,12 @@ relais, puis échangez des messages : chiffrement réel, transit réel.
 
 ## Échange de bundle par QR code
 
-- **Mon bundle** : QR affiché dans la barre latérale, payload compact
-  `dring:v1:<identité 32o><clé X25519 32o><signature 64o>` en hexadécimal.
+- **Mon bundle** : QR affiché dans la barre latérale, payload compact en
+  hexadécimal, format `dring:v2` (X3DH complet, spéc Signal) :
+  identité + clé statique + signature + Signed PreKey + signature SPK +
+  One-Time PreKey + identifiant OPK. L'ancien format `dring:v1` reste
+  lisible, mais un contact v1 (sans prekeys) ne peut plus établir de
+  session : ré-échangez vos bundles après mise à jour.
 - **Ajouter un contact** : collage du payload, ou **scan caméra** via
   l'API native `BarcodeDetector` (Chrome, Edge, Android ; Firefox : collage).
 - Vérification supplémentaire recommandée : comparer les clés hors bande
