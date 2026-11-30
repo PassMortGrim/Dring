@@ -148,7 +148,7 @@ jobs:
           fi
           exit $code
         env:
-          DRING_SNOW_HELPER: ${{ github.workspace }}/target/debug/examples/noise_interop
+          DRING_SNOW_HELPER: ${{ github.workspace }}/core/target/debug/examples/noise_interop
 
   wasm:
     name: Moteur Rust (WASM)
