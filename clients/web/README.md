@@ -194,3 +194,6 @@ l'anonymat, servez-le en onion service Tor (voir `deploy/tor/`).
   multi-appareils recopie les messages en E2EE entre appareils (pas de
   copie centralisée), avec possible doublon si plusieurs appareils
   relaient le même message.
+
+> CI : le bundle `dring:v2` (Signed PreKey + One-Time PreKey) est validé par
+> `cargo check --target wasm32-unknown-unknown` (job « Moteur Rust (WASM) »).
