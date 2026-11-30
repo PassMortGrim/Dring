@@ -1,7 +1,7 @@
 //! Hachage et dérivation de clés : SHA-256, HMAC-SHA256, HKDF-SHA256.
 
 use hkdf::Hkdf;
-use hmac::Hmac;
+use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
 /// SHA-256 brut.

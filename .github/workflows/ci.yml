@@ -50,7 +50,7 @@ jobs:
           go test ./... 2>&1 | tee /tmp/test-go.log
           code=$?
           if [ $code -ne 0 ]; then
-            grep -aE "^error|^--- FAIL|^    [a-z_]+_test.go" /tmp/test-go.log | head -150 > /tmp/index-go.txt
+            grep -aE "^error|^--- FAIL|^FAIL|^panic|^# |\.go:[0-9]+:|build failed" /tmp/test-go.log | head -150 > /tmp/index-go.txt
             {
               echo "## Index des erreurs : backend Go"
               echo '```'

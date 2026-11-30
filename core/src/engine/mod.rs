@@ -477,9 +477,9 @@ mod tests {
         assert_eq!(alice.pending_messages(1004)[0].ciphertext, b"ok");
 
         // Alice continue d'émettre après le ratchet.
-        let envelope = alice.send(&bob.identity(), b"après", 1005).unwrap();
+        let envelope = alice.send(&bob.identity(), b"apres", 1005).unwrap();
         bob.receive(&envelope, 1005).unwrap();
-        assert_eq!(bob.pending_messages(1005).last().unwrap().ciphertext, b"après");
+        assert_eq!(bob.pending_messages(1005).last().unwrap().ciphertext, b"apres");
     }
 
     #[test]

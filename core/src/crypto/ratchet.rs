@@ -9,7 +9,6 @@ use std::collections::HashMap;
 
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
-use rand_core::OsRng;
 use sha2::Sha256;
 
 use super::{aead, keys};

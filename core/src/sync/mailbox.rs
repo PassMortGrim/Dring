@@ -5,8 +5,6 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 use super::envelope::Envelope;
 
 #[derive(Debug, thiserror::Error)]

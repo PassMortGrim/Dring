@@ -12,8 +12,10 @@
 
 use std::time::Duration;
 
-use btleplug::api::{Characteristic, Manager as _, NotificationValue, Peripheral as _, ScanFilter, WriteType, Uuid};
-use btleplug::platform::{Peripheral};
+use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType};
+use btleplug::platform::Peripheral;
+use futures::StreamExt;
+use uuid::Uuid;
 use futures::channel::mpsc::UnboundedReceiver;
 
 use super::{BleError, BleLink};
@@ -41,7 +43,7 @@ pub struct BleCentralLink {
     write_char: Characteristic,
     notify_char: Characteristic,
     negotiated: usize,
-    notifications: UnboundedReceiver<NotificationValue>,
+    notifications: UnboundedReceiver<ValueNotification>,
 }
 
 impl BleCentralLink {
@@ -66,7 +68,7 @@ impl BleCentralLink {
             Characteristic,
             Characteristic,
             Option<usize>,
-            UnboundedReceiver<NotificationValue>,
+            UnboundedReceiver<ValueNotification>,
         ),
         BleError,
     > {
@@ -158,8 +160,8 @@ impl BleLink for BleCentralLink {
 
     fn recv(&mut self) -> Option<Vec<u8>> {
         match self.notifications.try_next() {
-            Ok(Some(NotificationValue::Value(data))) => Some(data),
-            Ok(Some(NotificationValue::Disconnected)) | Ok(None) => None,
+            Ok(Some(vn)) => Some(vn.value),
+            Ok(None) => None,
             Err(_) => None, // file vide pour l'instant
         }
     }
