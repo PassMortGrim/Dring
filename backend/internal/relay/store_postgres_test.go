@@ -40,13 +40,20 @@ func TestPostgresStoreLifecycle(t *testing.T) {
 		_, _ = pool.Exec(ctx, "DELETE FROM relay_envelopes WHERE recipient = $1", recipient[:])
 	})
 
-	if !store.Accept(testEnvelope(1, 1, 10, 1<<40)) || !store.Accept(testEnvelope(2, 1, 20, 1<<40)) {
+	// Les enveloppes visent explicitement ce destinataire (testEnvelope
+	// ne connaît pas la boîte dédiée du test).
+	env := func(id uint64) Envelope {
+		e := testEnvelope(id, 1, 10*id, 1<<40)
+		e.Recipient = recipient
+		return e
+	}
+	if !store.Accept(env(1)) || !store.Accept(env(2)) {
 		t.Fatal("insertions initiales refusées")
 	}
-	if !store.Accept(testEnvelope(1, 1, 10, 1<<40)) {
+	if !store.Accept(env(1)) {
 		t.Fatal("doublon refusé (attendu : idempotent)")
 	}
-	if store.Accept(testEnvelope(3, 1, 30, 1<<40)) {
+	if store.Accept(env(3)) {
 		t.Fatal("quota non appliqué")
 	}
 	if store.PendingFor(recipient) != 2 {

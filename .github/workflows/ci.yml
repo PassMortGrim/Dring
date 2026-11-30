@@ -50,17 +50,18 @@ jobs:
           go test ./... 2>&1 | tee /tmp/test-go.log
           code=$?
           if [ $code -ne 0 ]; then
-            grep -aE "^error|^--- FAIL|^FAIL|^panic|^# |^go: |\.go:[0-9]+:|build failed" /tmp/test-go.log | head -150 > /tmp/index-go.txt
-            [ -s /tmp/index-go.txt ] || tail -c 6000 /tmp/test-go.log | tr '\n' '~' | fold -w 780 | head -9 > /tmp/index-go.txt
-            {
-              echo "## Index des erreurs : backend Go"
-              echo '```'
-              cat /tmp/index-go.txt
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY" || true
-            tr '\n' '~' < /tmp/index-go.txt | fold -w 780 | head -9 | while IFS= read -r ligne; do
+            echo "::notice::log_bytes=$(wc -c < /tmp/test-go.log)"
+            tail -c 4000 /tmp/test-go.log | tr '\n\r\t' '   ' | fold -w 700 | head -9 | while IFS= read -r ligne; do
               echo "::error::$ligne"
             done
+            cd "$GITHUB_WORKSPACE"
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics-go
+            cp /tmp/test-go.log diag-go.log
+            git add -f diag-go.log
+            git commit -m "ci: log diag-go.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-go || echo "::warning::push diag impossible"
           fi
           exit $code
       - name: Build
@@ -97,11 +98,38 @@ jobs:
             tr '\n' '~' < /tmp/index-core.txt | fold -w 780 | head -9 | while IFS= read -r ligne; do
               echo "::error::$ligne"
             done
+            cd "$GITHUB_WORKSPACE"
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics-core
+            cp /tmp/test-core.log diag-core.log
+            git add -f diag-core.log
+            git commit -m "ci: log diag-core.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-core || echo "::warning::push diag impossible"
           fi
           exit $code
       - name: Clippy
         working-directory: core
-        run: cargo clippy --all-features -- -D warnings
+        run: |
+          set -o pipefail
+          set +e
+          cargo clippy --all-features -- -D warnings 2>&1 | tee /tmp/clippy-core.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "::notice::clippy_bytes=$(wc -c < /tmp/clippy-core.log)"
+            tail -c 4000 /tmp/clippy-core.log | tr '\n\r\t' '   ' | fold -w 700 | head -9 | while IFS= read -r ligne; do
+              echo "::error::$ligne"
+            done
+            cd "$GITHUB_WORKSPACE"
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics-core
+            cp /tmp/clippy-core.log diag-clippy-core.log
+            git add -f diag-clippy-core.log
+            git commit -m "ci: log diag-clippy-core.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-core || echo "::warning::push diag impossible"
+          fi
+          exit $code
       - name: Test croisé Noise (snow <-> Go x/crypto)
         run: |
           cargo build --manifest-path core/Cargo.toml --example noise_interop --features noise
@@ -135,6 +163,14 @@ jobs:
             tr '\n' '~' < /tmp/index-wasm.txt | fold -w 780 | head -9 | while IFS= read -r ligne; do
               echo "::error::$ligne"
             done
+            cd "$GITHUB_WORKSPACE"
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics-wasm
+            cp /tmp/check-wasm.log diag-wasm.log
+            git add -f diag-wasm.log
+            git commit -m "ci: log diag-wasm.log (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-wasm || echo "::warning::push diag impossible"
           fi
           exit $code
 
