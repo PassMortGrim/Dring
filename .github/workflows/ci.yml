@@ -8,6 +8,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   backend:
     name: Backend Go
@@ -64,9 +67,13 @@ jobs:
           cargo test --all-features 2>&1 | tee /tmp/test-core.log
           code=$?
           if [ $code -ne 0 ]; then
-            tail -c 3500 /tmp/test-core.log | tr '\n' '~' | fold -w 850 | while IFS= read -r ligne; do
-              echo "::error::$ligne"
-            done
+            tail -c 4000 /tmp/test-core.log > diagnostics.log
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics
+            git add diagnostics.log
+            git commit -m "ci: log de diagnostic (auto)"
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git diagnostics || true
             exit $code
           fi
       - name: Clippy
@@ -93,9 +100,13 @@ jobs:
           cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown 2>&1 | tee /tmp/check-wasm.log
           code=$?
           if [ $code -ne 0 ]; then
-            tail -c 3500 /tmp/check-wasm.log | tr '\n' '~' | fold -w 850 | while IFS= read -r ligne; do
-              echo "::error::$ligne"
-            done
+            tail -c 4000 /tmp/check-wasm.log > diagnostics.log
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diagnostics
+            git add diagnostics.log
+            git commit -m "ci: log de diagnostic (auto)"
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git diagnostics || true
             exit $code
           fi
 
