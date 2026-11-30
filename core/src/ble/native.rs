@@ -10,13 +10,14 @@
 //! l'appareil (caractéristique DRING_MTU), repli conservateur sans elle.
 //! À tester sur matériel réel : la CI ne valide que la compilation.
 
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType};
+use btleplug::api::{Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, ValueNotification, WriteType};
 use btleplug::platform::Peripheral;
-use futures::StreamExt;
+use futures::Stream;
 use uuid::Uuid;
-use futures::channel::mpsc::UnboundedReceiver;
 
 use super::{BleError, BleLink};
 
@@ -43,7 +44,7 @@ pub struct BleCentralLink {
     write_char: Characteristic,
     notify_char: Characteristic,
     negotiated: usize,
-    notifications: UnboundedReceiver<ValueNotification>,
+    notifications: Pin<Box<dyn Stream<Item = ValueNotification> + Send>>,
 }
 
 impl BleCentralLink {
@@ -68,7 +69,7 @@ impl BleCentralLink {
             Characteristic,
             Characteristic,
             Option<usize>,
-            UnboundedReceiver<ValueNotification>,
+            Pin<Box<dyn Stream<Item = ValueNotification> + Send>>,
         ),
         BleError,
     > {
@@ -113,7 +114,7 @@ impl BleCentralLink {
                         // erreur de lecture -> repli conservateur.
                         let mtu_char = characteristics.iter().find(|c| c.uuid == DRING_MTU);
                         let advertised_mtu = match mtu_char {
-                            Some(c) => match peripheral.read_characteristic(c).await {
+                            Some(c) => match peripheral.read(c).await {
                                 Ok(data) if data.len() >= 2 => {
                                     Some(u16::from_le_bytes([data[0], data[1]]) as usize)
                                 }
@@ -153,16 +154,18 @@ impl BleLink for BleCentralLink {
         let peripheral = &self.peripheral;
         let write_char = &self.write_char;
         self.runtime
-            .block_on(async { peripheral.write_characteristic(write_char, chunk, WriteType::WithoutResponse).await })
+            .block_on(async { peripheral.write(write_char, chunk, WriteType::WithoutResponse).await })
             .map_err(|e| BleError::Adapter(e.to_string()))?;
         Ok(())
     }
 
     fn recv(&mut self) -> Option<Vec<u8>> {
-        match self.notifications.try_next() {
-            Ok(Some(vn)) => Some(vn.value),
-            Ok(None) => None,
-            Err(_) => None, // file vide pour l'instant
+        // Consultation non bloquante du flux (poll sans waker) : les
+        // notifications déjà reçues restent mémorisées par btleplug.
+        let mut cx = Context::from_waker(Waker::noop());
+        match self.notifications.as_mut().poll_next(&mut cx) {
+            Poll::Ready(Some(vn)) => Some(vn.value),
+            _ => None,
         }
     }
 }

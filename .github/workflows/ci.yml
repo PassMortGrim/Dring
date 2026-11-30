@@ -50,7 +50,8 @@ jobs:
           go test ./... 2>&1 | tee /tmp/test-go.log
           code=$?
           if [ $code -ne 0 ]; then
-            grep -aE "^error|^--- FAIL|^FAIL|^panic|^# |\.go:[0-9]+:|build failed" /tmp/test-go.log | head -150 > /tmp/index-go.txt
+            grep -aE "^error|^--- FAIL|^FAIL|^panic|^# |^go: |\.go:[0-9]+:|build failed" /tmp/test-go.log | head -150 > /tmp/index-go.txt
+            [ -s /tmp/index-go.txt ] || tail -c 6000 /tmp/test-go.log | tr '\n' '~' | fold -w 780 | head -9 > /tmp/index-go.txt
             {
               echo "## Index des erreurs : backend Go"
               echo '```'
@@ -85,7 +86,8 @@ jobs:
           cargo test --all-features 2>&1 | tee /tmp/test-core.log
           code=$?
           if [ $code -ne 0 ]; then
-            sed 's/\x1b\[[0-9;]*m//g' /tmp/test-core.log | grep -aE "^error|^ +-->|^warning: unused" | head -150 > /tmp/index-core.txt
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/test-core.log | grep -aE "^error|^ +-->|^warning: unused" | grep -av "/\.cargo/registry" | head -150 > /tmp/index-core.txt
+            [ -s /tmp/index-core.txt ] || tail -c 6000 /tmp/test-core.log | tr '\n' '~' | fold -w 780 | head -9 > /tmp/index-core.txt
             {
               echo "## Index des erreurs : core"
               echo '```'
@@ -122,7 +124,8 @@ jobs:
           cargo check --manifest-path core/wasm/Cargo.toml --target wasm32-unknown-unknown 2>&1 | tee /tmp/check-wasm.log
           code=$?
           if [ $code -ne 0 ]; then
-            sed 's/\x1b\[[0-9;]*m//g' /tmp/check-wasm.log | grep -aE "^error|^ +-->|^warning: unused" | head -150 > /tmp/index-wasm.txt
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/check-wasm.log | grep -aE "^error|^ +-->|^warning: unused" | grep -av "/\.cargo/registry" | head -150 > /tmp/index-wasm.txt
+            [ -s /tmp/index-wasm.txt ] || tail -c 6000 /tmp/check-wasm.log | tr '\n' '~' | fold -w 780 | head -9 > /tmp/index-wasm.txt
             {
               echo "## Index des erreurs : wasm"
               echo '```'
