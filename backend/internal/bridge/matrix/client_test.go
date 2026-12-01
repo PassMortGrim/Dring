@@ -51,7 +51,7 @@ func (f *fakeHS) handler() http.Handler {
 	mux.HandleFunc("/_matrix/client/v3/rooms/", func(w http.ResponseWriter, r *http.Request) {
 		// PUT /_matrix/client/v3/rooms/<room>/send/m.room.message/<txn>
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/_matrix/client/v3/rooms/"), "/")
-		if len(parts) != 4 || parts[2] != "send" || r.Method != http.MethodPut {
+		if len(parts) != 4 || parts[1] != "send" || parts[2] != "m.room.message" || r.Method != http.MethodPut {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
