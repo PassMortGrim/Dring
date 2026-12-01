@@ -2,10 +2,10 @@ package bridge
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -53,17 +53,17 @@ func postEnvelope(t *testing.T, app *fiber.App, body any) *http.Response {
 func TestEnvelopesMediaRoundTrip(t *testing.T) {
 	app, _ := newTestApp(t)
 
-	// POST d'un m\u00e9dia (photo de 4 octets "PNG!").
+	// POST d'un média (photo de 4 octets "PNG!").
 	resp := postEnvelope(t, app, map[string]any{
 		"event_id": "$m1", "recipient_device_id": "dev-test",
 		"thread": "!room", "sender": "alice", "text": "une photo",
 		"media": map[string]any{"mime": "image/png", "name": "photo.png", "data": []byte("PNG!")},
 	})
 	if resp.StatusCode != 201 {
-		t.Fatalf("POST m\u00e9dia : HTTP %d", resp.StatusCode)
+		t.Fatalf("POST média : HTTP %d", resp.StatusCode)
 	}
 
-	// GET : le m\u00e9dia repart en base64 avec ses m\u00e9tadonn\u00e9es.
+	// GET : le média repart en base64 avec ses métadonnées.
 	get := httptest.NewRequest("GET", "/api/v1/bridge/messages", nil)
 	get.Header.Set("X-Dring-Bridge-Secret", "secret-test")
 	got, err := app.Test(get)
@@ -87,11 +87,11 @@ func TestEnvelopesMediaRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(out.Messages) != 1 || out.Messages[0].Media == nil {
-		t.Fatalf("m\u00e9dia absent de la bo\u00eete : %s", body)
+		t.Fatalf("média absent de la boête : %s", body)
 	}
 	m := out.Messages[0].Media
 	if m.Mime != "image/png" || m.Name != "photo.png" || m.Size != 4 || m.Data != "UE5H" {
-		t.Fatalf("m\u00e9dia mal transmis : %+v", m)
+		t.Fatalf("média mal transmis : %+v", m)
 	}
 }
 
@@ -103,25 +103,25 @@ func TestEnvelopesMediaTooBig(t *testing.T) {
 		"media": map[string]any{"mime": "application/octet-stream", "name": "gros.bin", "data": gros},
 	})
 	if resp.StatusCode != 413 {
-		t.Fatalf("m\u00e9dia trop gros : HTTP %d", resp.StatusCode)
+		t.Fatalf("média trop gros : HTTP %d", resp.StatusCode)
 	}
 }
 
 func TestEnvelopesTextOrMediaRequired(t *testing.T) {
 	app, _ := newTestApp(t)
-	// Ni texte ni m\u00e9dia : refus\u00e9.
+	// Ni texte ni média : refusé.
 	resp := postEnvelope(t, app, map[string]any{
 		"event_id": "$m3", "recipient_device_id": "dev-test",
 	})
 	if resp.StatusCode != 400 {
-		t.Fatalf("sans texte ni m\u00e9dia : HTTP %d", resp.StatusCode)
+		t.Fatalf("sans texte ni média : HTTP %d", resp.StatusCode)
 	}
-	// M\u00e9dia seul (sans texte) : accept\u00e9.
+	// Média seul (sans texte) : accepté.
 	resp2 := postEnvelope(t, app, map[string]any{
 		"event_id": "$m4", "recipient_device_id": "dev-test",
 		"media": map[string]any{"mime": "audio/ogg", "name": "v.ogg", "data": []byte("OggS")},
 	})
 	if resp2.StatusCode != 201 {
-		t.Fatalf("m\u00e9dia seul : HTTP %d", resp2.StatusCode)
+		t.Fatalf("média seul : HTTP %d", resp2.StatusCode)
 	}
 }
