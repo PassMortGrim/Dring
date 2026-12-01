@@ -582,8 +582,10 @@ impl MlsGroup {
         };
         let vk = VerifyingKey::from_bytes(&old_kp.identity_pk).map_err(|_| MlsError::BadSignature)?;
         let signed_len = blob.len() - 64;
-        vk.verify(&blob[..signed_len], &Signature::from_bytes(&blob[signed_len..]))
-            .map_err(|_| MlsError::BadSignature)?;
+        let mut sig = [0u8; 64];
+        sig.copy_from_slice(&blob[signed_len..]);
+        let sig = Signature::from_bytes(&sig);
+        vk.verify(&blob[..signed_len], &sig).map_err(|_| MlsError::BadSignature)?;
         c.new_kp.verify()?;
         if let Some(kp) = &c.added_kp {
             kp.verify()?;
@@ -739,8 +741,10 @@ impl MlsGroup {
         };
         let signed_len = blob.len() - 64;
         let vk = VerifyingKey::from_bytes(&kp.identity_pk).map_err(|_| MlsError::BadSignature)?;
-        vk.verify(&blob[..signed_len], &Signature::from_bytes(&blob[signed_len..]))
-            .map_err(|_| MlsError::BadSignature)?;
+        let mut sig = [0u8; 64];
+        sig.copy_from_slice(&blob[signed_len..]);
+        let sig = Signature::from_bytes(&sig);
+        vk.verify(&blob[..signed_len], &sig).map_err(|_| MlsError::BadSignature)?;
         let nonce = message_nonce(&self.secrets.encryption_secret, seq);
         let cipher =
             Aes256Gcm::new_from_slice(&self.secrets.encryption_secret).map_err(|_| MlsError::InvalidKeyLength)?;
