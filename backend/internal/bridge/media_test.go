@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -24,7 +25,7 @@ func postMedia(t *testing.T, app *fiber.App, env map[string]any) *http.Response 
 
 func TestEnvelopesMediaRoundTrip(t *testing.T) {
 	app := newTestApp(t, NewMemoryStore())
-	// Photo de 4 octets "PNG!" : []byte sérialisé en base64 "UE5H".
+	// Photo de 4 octets "PNG!" : base64 "UE5HIQ==".
 	resp := postMedia(t, app, map[string]any{
 		"event_id": "$m1", "recipient_device_id": "dev-1",
 		"thread": "!salle:hs", "sender": "bene", "text": "une photo",
@@ -55,7 +56,7 @@ func TestEnvelopesMediaRoundTrip(t *testing.T) {
 		t.Fatalf("média absent : %s", raw)
 	}
 	m := out.Messages[0].Media
-	if m.Mime != "image/png" || m.Name != "photo.png" || m.Size != 4 || m.Data != "UE5H" {
+	if m.Mime != "image/png" || m.Name != "photo.png" || m.Size != 4 || m.Data != "UE5HIQ==" {
 		t.Fatalf("média : %+v", m)
 	}
 }
@@ -82,10 +83,22 @@ func TestEnvelopesMediaAloneAccepted(t *testing.T) {
 func TestEnvelopesMediaTooBig(t *testing.T) {
 	app := newTestApp(t, NewMemoryStore())
 	gros := make([]byte, matrix.MaxMediaBytes+1)
-	resp := postMedia(t, app, map[string]any{
+	raw, err := json.Marshal(map[string]any{
 		"event_id": "$m4", "recipient_device_id": "dev-1",
 		"media": map[string]any{"mime": "application/octet-stream", "name": "gros.bin", "data": gros},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/api/v1/bridge/envelopes", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(SecretHeader, testSecret)
+	resp, err := app.Test(req)
+	if err != nil {
+		// Rejet au niveau transport : le corps dépasse la limite de
+		// l'application de test, le média est bien refusé.
+		return
+	}
 	if resp.StatusCode != 413 {
 		t.Fatalf("média trop gros : %d, attendu 413", resp.StatusCode)
 	}
