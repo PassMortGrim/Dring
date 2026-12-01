@@ -1,125 +1,143 @@
-// Webhook d'entrée du pont : les messages Matrix (texte ou média)
-// déposés ici attendent dans une boîte par appareil, puis sont
-// retirés par le client Dring (fetch authentifié par jeton d'appareil).
+// Endpoints HTTP du pont : dépôt des messages entrants (secret partagé
+// pont<->serveur) et remise aux appareils (authentification standard).
+// V1 : texte et médias (m.image/m.file/m.audio/m.video, bornés à
+// matrix.MaxMediaBytes, vérifiés au dépôt).
 package bridge
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/PassMortGrim/Dring/backend/internal/bridge/matrix"
+	"github.com/PassMortGrim/Dring/backend/pkg/httputil"
 )
 
-// PurgeInterval : fréquence de nettoyage des enveloppes expirées.
-const PurgeInterval = time.Hour
+// QuotaParDefaut : messages en attente max par appareil.
+const QuotaParDefaut = 100
 
-// Expiration : durée de rétention des enveloppes non retirées.
-const Expiration = 7 * 24 * time.Hour
+// SecretHeader porte le secret partagé pont<->serveur.
+const SecretHeader = "X-Dring-Bridge-Secret"
 
-// Register branche les routes du pont : secret vide = pont désactivé
-// (aucune route exposée).
-func Register(app *fiber.App, store Store, secret string, logger *slog.Logger) {
-	if strings.TrimSpace(secret) == "" {
-		logger.Info("pont désactivé : DRING_BRIDGE_SECRET vide")
+// parseMedia extrait et valide le média optionnel d'une enveloppe ;
+// ok=false après avoir répondu une erreur au client.
+func parseMedia(c *fiber.Ctx, raw any) (*InboxMedia, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, false
+	}
+	media := &InboxMedia{}
+	if err := json.Unmarshal(encoded, media); err != nil {
+		_ = fiber.NewError(fiber.StatusBadRequest, "invalid media")
+		_ = c.SendStatus(fiber.StatusBadRequest)
+		return nil, false
+	}
+	if len(media.Data) == 0 || len(media.Data) > matrix.MaxMediaBytes {
+		_ = c.SendStatus(fiber.StatusRequestEntityTooLarge)
+		return nil, false
+	}
+	if len(media.Name) > 255 || len(media.MimeType) > 100 {
+		_ = c.SendStatus(fiber.StatusBadRequest)
+		return nil, false
+	}
+	if media.Size == 0 {
+		media.Size = int64(len(media.Data))
+	}
+	return media, true
+}
+
+// Register branche le pont :
+//   - POST /api/v1/bridge/envelopes : le pont dépose un message entrant
+//     (auth X-Dring-Bridge-Secret, en clair pour le serveur) ;
+//   - GET /api/v1/bridge/messages : l'appareil Dring récupère sa boîte
+//     (auth utilisateur standard, comme /api/v1/messages).
+//
+// secret vide : le pont est désactivé, aucune route n'est déposée.
+// ttl : durée de rétention applicative des messages (purge RGPD).
+func Register(app *fiber.App, log *slog.Logger, store Store, secret string, ttl time.Duration, auth fiber.Handler) {
+	if secret == "" {
+		log.Info("pont : désactivé (DRING_BRIDGE_SECRET vide)")
 		return
 	}
-	var purgeOnce sync.Once
-	purgeOnce.Do(func() {
-		go func() {
-			ticker := time.NewTicker(PurgeInterval)
-			defer ticker.Stop()
-			for range ticker.C {
-				if n := store.PurgeExpired(Expiration); n > 0 {
-					logger.Info("pont : enveloppes expirées purgées", "nombre", n)
-				}
-			}
-		}()
-	})
-	mw := func(c *fiber.Ctx) error {
-		if c.Get("X-Dring-Bridge-Secret") != secret {
-			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "secret de pont invalide"})
+
+	g := app.Group("/api/v1/bridge")
+	g.Post("/envelopes", func(c *fiber.Ctx) error {
+		if subtle.ConstantTimeCompare([]byte(c.Get(SecretHeader)), []byte(secret)) != 1 {
+			return fiber.NewError(fiber.StatusUnauthorized, "invalid bridge secret")
 		}
-		return c.Next()
-	}
-	app.Post("/api/v1/bridge/envelopes", mw, func(c *fiber.Ctx) error {
-		var body struct {
-			EventID           string      `json:"event_id"`
-			RecipientDeviceID string      `json:"recipient_device_id"`
-			Thread            string      `json:"thread"`
-			Sender            string      `json:"sender"`
-			Text              string      `json:"text"`
-			Media             *InboxMedia `json:"media,omitempty"`
+		m, err := httputil.ParseMap(c.Body())
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
 		}
-		if err := json.Unmarshal(c.Body(), &body); err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "corps JSON invalide"})
+		media, ok := parseMedia(c, m["media"])
+		if !ok {
+			return nil
 		}
-		if strings.TrimSpace(body.EventID) == "" || strings.TrimSpace(body.RecipientDeviceID) == "" {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "event_id et recipient_device_id requis"})
-		}
-		if body.Media == nil && strings.TrimSpace(body.Text) == "" {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "texte ou média requis"})
-		}
-		if body.Media != nil {
-			if len(body.Media.Data) == 0 {
-				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "média vide"})
-			}
-			if len(body.Media.Data) > matrix.MaxMediaBytes {
-				return c.Status(fiber.StatusRequestEntityTooLarge).JSON(
-					fiber.Map{"error": "média trop gros", "max": matrix.MaxMediaBytes})
-			}
-			if len(body.Media.Name) > 255 {
-				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "nom de fichier trop long"})
-			}
-			if len(body.Media.MimeType) > 100 {
-				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "type MIME trop long"})
-			}
-			if body.Media.Size == 0 {
-				body.Media.Size = int64(len(body.Media.Data))
-			}
-		}
+		now := time.Now()
 		msg := InboxMessage{
-			EventID: body.EventID,
-			Thread:  body.Thread,
-			Sender:  body.Sender,
-			Text:    body.Text,
-			Media:   body.Media,
+			EventID:           httputil.Str(m, "event_id"),
+			RecipientDeviceID: httputil.Str(m, "recipient_device_id"),
+			Thread:            httputil.Str(m, "thread"),
+			Sender:            httputil.Str(m, "sender"),
+			Text:              httputil.Str(m, "text"),
+			Media:             media,
+			CreatedAt:         now.Unix(),
+			ExpiresAt:         now.Add(ttl).Unix(),
 		}
-		if !store.Accept(body.RecipientDeviceID, msg) {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "doublon ou quota dépassé"})
+		if msg.EventID == "" || msg.RecipientDeviceID == "" || (msg.Text == "" && msg.Media == nil) {
+			return fiber.NewError(fiber.StatusBadRequest, "event_id, recipient_device_id and text or media are required")
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"status": "accepté"})
+		if !store.Accept(msg, QuotaParDefaut) {
+			return fiber.NewError(fiber.StatusTooManyRequests, "bridge inbox quota exceeded")
+		}
+		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"event_id": msg.EventID})
 	})
-	app.Get("/api/v1/bridge/messages", mw, func(c *fiber.Ctx) error {
-		deviceID, ok := c.Locals("device_id").(string)
-		if !ok || strings.TrimSpace(deviceID) == "" {
-			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "appareil non identifié"})
+
+	g.Get("/messages", auth, func(c *fiber.Ctx) error {
+		deviceID := c.Locals("device_id").(string)
+		msgs, err := store.Fetch(deviceID, 200)
+		if err != nil {
+			log.Error("bridge fetch failed", "err", err)
+			return fiber.NewError(fiber.StatusInternalServerError, "fetch failed")
 		}
-		msgs := store.Fetch(deviceID)
 		out := make([]fiber.Map, 0, len(msgs))
 		for _, m := range msgs {
 			entry := fiber.Map{
-				"event_id": m.EventID,
-				"thread":   m.Thread,
-				"sender":   m.Sender,
-				"text":     m.Text,
-				"received": m.Received,
+				"event_id":   m.EventID,
+				"thread":     m.Thread,
+				"sender":     m.Sender,
+				"text":       m.Text,
+				"created_at": time.Unix(m.CreatedAt, 0).UTC().Format(time.RFC3339),
 			}
 			if m.Media != nil {
 				entry["media"] = fiber.Map{
 					"mime": m.Media.MimeType,
 					"name": m.Media.Name,
 					"size": m.Media.Size,
-					"data": m.Media.Data, // []byte sérialisé en base64 par encoding/json
+					"data": m.Media.Data, // []byte sérialisé en base64
 				}
 			}
 			out = append(out, entry)
 		}
 		return c.JSON(fiber.Map{"messages": out})
 	})
-	logger.Info("pont activé", "rétention", Expiration.String())
+
+	// Purge RGPD périodique des messages expirés.
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			if n := store.PurgeExpired(time.Now().Unix()); n > 0 {
+				log.Info("bridge purge", "removed", n)
+			}
+		}
+	}()
+
+	log.Info("pont : branché (boîte dédiée, texte et médias, TTL applicatif)")
 }
