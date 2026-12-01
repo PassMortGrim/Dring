@@ -234,6 +234,51 @@ jobs:
           find /tmp/dring-uni -name '*.kt' -print
           test -n "$(find /tmp/dring-uni -name '*.kt' -print -quit)" || { echo "::error::aucun fichier Kotlin généré"; exit 1; }
 
+  ios:
+    name: Binding iOS (UniFFI Swift)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      # Staticlib : pas d'édition de liens Apple nécessaire, la
+      # cross-compilation depuis Linux produit les .a (ar uniquement).
+      - name: Staticlib iOS (device + simulateur)
+        run: |
+          set -o pipefail
+          set +e
+          (cd core/android && cargo rustc --lib --release --target aarch64-apple-ios --crate-type staticlib) 2>&1 | tee /tmp/ios-device.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "::error::staticlib aarch64-apple-ios échouée (code $code)"
+            tail -c 3000 /tmp/ios-device.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=tail-ios.txt,line=%d::%s\n", NR, $0 }'
+            exit $code
+          fi
+          (cd core/android && cargo rustc --lib --release --target aarch64-apple-ios-sim --crate-type staticlib) 2>&1 | tee /tmp/ios-sim.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "::error::staticlib aarch64-apple-ios-sim échouée (code $code)"
+            tail -c 3000 /tmp/ios-sim.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=tail-ios.txt,line=%d::%s\n", NR, $0 }'
+            exit $code
+          fi
+          test -f core/android/target/aarch64-apple-ios/release/libdring_android.a
+          test -f core/android/target/aarch64-apple-ios-sim/release/libdring_android.a
+      - name: Génération des bindings Swift (UniFFI)
+        run: |
+          set -o pipefail
+          set +e
+          cd core/android
+          cargo run --bin uniffi-bindgen -- generate --library target/aarch64-apple-ios/release/libdring_android.a --language swift --out-dir /tmp/dring-swift 2>&1 | tee /tmp/uniffi-swift.log
+          cd "$GITHUB_WORKSPACE"
+          code=$?
+          if [ $code -ne 0 ]; then
+            tail -c 3000 /tmp/uniffi-swift.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=tail-uniffi-swift.txt,line=%d::%s\n", NR, $0 }'
+            exit $code
+          fi
+          find /tmp/dring-swift -name '*.swift' -print
+          test -n "$(find /tmp/dring-swift -name '*.swift' -print -quit)" || { echo "::error::aucun fichier Swift généré"; exit 1; }
+
   client:
     name: Client Web (build)
     runs-on: ubuntu-latest
