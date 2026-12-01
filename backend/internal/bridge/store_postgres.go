@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-const bridgeSchema = \`CREATE TABLE IF NOT EXISTS bridge_messages (
+const bridgeSchema = `
+CREATE TABLE IF NOT EXISTS bridge_messages (
 	id BIGSERIAL PRIMARY KEY,
 	recipient_device_id TEXT NOT NULL,
 	event_id TEXT NOT NULL,
@@ -24,13 +25,13 @@ const bridgeSchema = \`CREATE TABLE IF NOT EXISTS bridge_messages (
 );
 ALTER TABLE IF EXISTS bridge_messages ADD COLUMN IF NOT EXISTS media JSONB;
 CREATE INDEX IF NOT EXISTS bridge_messages_recipient_idx ON bridge_messages (recipient_device_id, id);
-\`
+`
 
-// PostgresStore est un Store persistant ; The pool vient du relais
+// PostgresStore est un Store persistant ; le pool vient du relais
 // (même base de données).
 type PostgresStore struct {
-	db      *sql.DB
-	nowFn   func() time.Time
+	db    *sql.DB
+	nowFn func() time.Time
 }
 
 // NewPostgresStore vérifie la connexion et crée le schéma du pont.
@@ -57,9 +58,11 @@ func (s *PostgresStore) Accept(recipientDeviceID string, m InboxMessage) bool {
 		}
 		media = raw
 	}
-	res, err := s.db.ExecContext(ctx, \`INSERT INTO bridge_messages
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO bridge_messages
 		(recipient_device_id, event_id, thread, sender, body, media, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING\`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING
+	`,
 		recipientDeviceID, m.EventID, m.Thread, m.Sender, m.Text, media,
 		m.Received, m.Received.Add(Expiration))
 	if err != nil {
@@ -79,8 +82,10 @@ func (s *PostgresStore) Fetch(recipientDeviceID string) []InboxMessage {
 		return nil
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, \`SELECT event_id, thread, sender, body, media, created_at
-		FROM bridge_messages WHERE recipient_device_id = $1 ORDER BY id\`, recipientDeviceID)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT event_id, thread, sender, body, media, created_at
+		FROM bridge_messages WHERE recipient_device_id = $1 ORDER BY id
+	`, recipientDeviceID)
 	if err != nil {
 		return nil
 	}
@@ -106,7 +111,9 @@ func (s *PostgresStore) Fetch(recipientDeviceID string) []InboxMessage {
 	if err := rows.Err(); err != nil {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, \`DELETE FROM bridge_messages WHERE recipient_device_id = $1\`, recipientDeviceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM bridge_messages WHERE recipient_device_id = $1
+	`, recipientDeviceID); err != nil {
 		return nil
 	}
 	if err := tx.Commit(); err != nil {
@@ -120,8 +127,9 @@ func (s *PostgresStore) PurgeExpired(olderThan time.Duration) int64 {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	limite := s.nowFn().Add(-olderThan)
-	res, err := s.db.ExecContext(ctx,
-		\`DELETE FROM bridge_messages WHERE created_at < $1\`, limite)
+	res, err := s.db.ExecContext(ctx, `
+		DELETE FROM bridge_messages WHERE created_at < $1
+	`, limite)
 	if err != nil {
 		return 0
 	}
