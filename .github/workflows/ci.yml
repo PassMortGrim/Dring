@@ -133,6 +133,22 @@ jobs:
             git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-core || echo "::warning::push diag impossible"
           fi
           exit $code
+      - name: CLI dring-p2p (clippy + build)
+        working-directory: core/cli
+        env:
+          CARGO_TARGET_DIR: ../target
+        run: |
+          set -o pipefail
+          set +e
+          cargo clippy -- -D warnings 2>&1 | tee /tmp/clippy-p2p.log
+          clippy=$?
+          cargo build 2>&1 | tee /tmp/build-p2p.log
+          build=$?
+          echo "::notice::cli_clippy=$clippy cli_build=$build"
+          if [ "$clippy" -ne 0 ] || [ "$build" -ne 0 ]; then
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/clippy-p2p.log /tmp/build-p2p.log | grep -aE "^error|^ +-->" | head -20 | tr '\n' '~' | fold -w 650 | head -9 | awk '{ printf "::error file=index-cli-p2p.txt,line=%d::%s\n", NR, $0 }'
+          fi
+          exit $(( clippy + build ))
       - name: Test croisé Noise (snow <-> Go x/crypto)
         run: |
           set -o pipefail

@@ -45,6 +45,23 @@ désormais s'intégrer à libp2p, sans jamais en dépendre par défaut.
 - Intégration UI/mobile : la feature `libp2p` est exclue des builds
   par défaut (net seul), WASM et mobiles restent inchangés.
 
+## Binaire de test : dring-p2p
+
+`core/cli` fournit `dring-p2p`, un binaire de test réseau (feature
+libp2p requise, donc hors WASM et mobiles) :
+
+```text
+dring-p2p [--port 4001] [--seed graine] [--fil a,b,c]
+```
+
+Lancez deux instances sur le même LAN avec des --seed différents :
+elles se découvrent par mDNS, se dialent automatiquement, s'abonnent
+aux fils demandés et la DHT s'amorce dès le premier pair connu. Une
+ligne tapée dans une instance est publiée sur le premier fil et
+s'affiche dans l'autre. Mode TEST : le payload est transmis tel quel
+(transport aveugle 0x30) ; le chiffrement E2EE reste celui du moteur,
+à brancher pour un usage réel.
+
 ## Confiance
 
 Le transport gossip ne voit que des octets chiffrés (même modèle que
