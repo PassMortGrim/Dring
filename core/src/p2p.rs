@@ -148,7 +148,7 @@ pub mod swarm {
 
     use libp2p::identity::Keypair;
     use libp2p::swarm::NetworkBehaviour;
-    use libp2p::{PeerId, Swarm};
+    use libp2p::Swarm;
 
     use super::topic_name;
 
@@ -169,7 +169,23 @@ pub mod swarm {
 
     /// Swarm TCP/Noise/Yamux + gossipsub v0. Pas de découverte : les
     /// pairs sont dialés manuellement par l'hôte (v0 assumée).
+    ///
+    /// Le comportement est construit AVANT le swarm (erreurs en
+    /// expect explicites) : `with_behaviour` de libp2p 0.54 est
+    /// infallible, il ne prend pas de closure à Result.
     pub fn build_swarm(keypair: Keypair) -> Swarm<GossipBehaviour> {
+        let config = libp2p::gossipsub::ConfigBuilder::default()
+            .heartbeat_interval(Duration::from_secs(1))
+            .validation_mode(libp2p::gossipsub::ValidationMode::Strict)
+            .build()
+            .expect("config gossipsub valide");
+        let gossipsub = libp2p::gossipsub::Behaviour::new(
+            libp2p::gossipsub::MessageAuthenticity::Signed(keypair.clone()),
+            config,
+        )
+        .expect("comportement gossipsub valide");
+        let behaviour = GossipBehaviour { gossipsub };
+
         libp2p::SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
             .with_tcp(
@@ -178,19 +194,7 @@ pub mod swarm {
                 libp2p::yamux::Config::default,
             )
             .expect("transport TCP/Noise/Yamux valide")
-            .with_behaviour(|key| {
-                let config = libp2p::gossipsub::ConfigBuilder::default()
-                    .heartbeat_interval(Duration::from_secs(1))
-                    .validation_mode(libp2p::gossipsub::ValidationMode::Strict)
-                    .build()
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-                let gossipsub = libp2p::gossipsub::Behaviour::new(
-                    libp2p::gossipsub::MessageAuthenticity::Signed(key.clone()),
-                    config,
-                )
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-                Ok(GossipBehaviour { gossipsub })
-            })?
+            .with_behaviour(|_key| behaviour)
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
             .build()
     }
@@ -217,6 +221,7 @@ pub mod swarm {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use libp2p::PeerId;
 
         #[test]
         fn peer_id_stable_from_seed() {
