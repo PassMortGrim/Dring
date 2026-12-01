@@ -53,10 +53,39 @@ Endpoints locaux :
   (`thread` vide = salle par défaut) ; renvoie `{"event_id"}`.
 - `GET /bridge/health` : `{"self","room","since"}`.
 
+## Branchement serveur (webhook entrant)
+
+Le serveur Dring expose une boîte à messages dédiée au pont
+(`backend/internal/bridge`), distincte des enveloppes E2EE :
+
+- `POST /api/v1/bridge/envelopes` : le pont dépose un message
+  entrant ; auth par secret partagé `X-Dring-Bridge-Secret`
+  (`DRING_BRIDGE_SECRET`, comparaison en temps constant) ;
+  déduplication par (destinataire, `event_id`), quota par appareil,
+  purge au TTL applicatif (RGPD). Store mémoire ou PostgreSQL
+  (`DRING_RELAY_STORE`, table `bridge_messages`).
+- `GET /api/v1/bridge/messages` : l'appareil Dring récupère sa
+  boîte avec son authentification habituelle ; la remise vide la boîte.
+
+Côté pont, trois variables suffisent :
+
+```bash
+DRING_BRIDGE_WEBHOOK_URL=https://dring.exemple.fr/api/v1/bridge/envelopes
+DRING_BRIDGE_WEBHOOK_SECRET=...
+DRING_BRIDGE_DEVICE_ID=appareil-de-l-utilisateur
+```
+
+Sens de lecture du modèle de confiance : un message venant de Matrix
+est en clair au niveau du pont et du serveur (il n'a jamais été chiffré
+par le ratchet Dring, puisque son auteur n'est pas un appareil Dring).
+Les messages Dring <-> Dring restent intégralement E2EE et n'empruntent
+jamais cette boîte.
+
 ## Limites connues et suite
 
-- Branchement au serveur Dring (webhook entrant vers
-  `internal/message`) : à câbler côté serveur.
+- Sortant (Dring -> Matrix) : reste piloté par l'utilisateur via
+  `POST /bridge/out` du CLI ; l'automatisation côté client
+  (bouton « pont » par conversation) est à faire.
 - Médias : réutiliser le transfert de fichiers E2EE du moteur
   (chunking 48 Kio) plutôt que `m.image`/`m.file` côté Matrix.
 - E2EE Matrix (SDK Rust Matrix, vérification d'appareils) : cible V1 ;
