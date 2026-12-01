@@ -1,8 +1,3 @@
-Title: 
-
-URL Source: https://raw.githubusercontent.com/PassMortGrim/Dring/main/core/src/p2p.rs?cb=17961316816454855
-
-Markdown Content:
 //! Couche P2P v0 : enveloppe gossip et intégration libp2p.
 //!
 //! Deux niveaux, par ordre de confiance :
@@ -50,8 +45,7 @@ pub enum P2pError {
     ThreadTooLong,
 }
 
-/// Enveloppe transport P2
-P : fil de destination + flux chiffré du moteur.
+/// Enveloppe transport P2P : fil de destination + flux chiffré du moteur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct P2pEnvelope {
     /// Version du format (1 à ce jour).
@@ -116,8 +110,7 @@ mod tests {
         let env = P2pEnvelope {
             version: P2P_VERSION,
             thread: "!salle:matrix.exemple.fr".to_string(),
-            payload: vec![0x01, 0xAA, 0xBB]
-,
+            payload: vec![0x01, 0xAA, 0xBB],
         };
         let wire = encode(&env).expect("encodage");
         assert_eq!(wire[0], 0x30);
