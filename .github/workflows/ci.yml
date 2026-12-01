@@ -209,7 +209,9 @@ jobs:
             tail -c 3000 /tmp/build-android.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=tail-build-android.txt,line=%d::%s\n", NR, $0 }'
             exit $build
           fi
-          cargo run --manifest-path core/android/Cargo.toml --bin uniffi-bindgen -- generate --library core/android/target/debug/libdring_android.so --language kotlin --out-dir /tmp/dring-uni 2>&1 | tee /tmp/uniffi-gen.log
+          cd core/android
+          cargo run --bin uniffi-bindgen -- generate --library target/debug/libdring_android.so --language kotlin --out-dir /tmp/dring-uni 2>&1 | tee /tmp/uniffi-gen.log
+          cd "$GITHUB_WORKSPACE"
           code=$?
           if [ $code -ne 0 ]; then
             tail -c 3000 /tmp/uniffi-gen.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=tail-uniffi-gen.txt,line=%d::%s\n", NR, $0 }'
