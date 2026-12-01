@@ -301,7 +301,7 @@ mod tests {
         // Le même chunk livré deux fois ne compte qu'une fois.
         bob.receive(&envelopes[1], 1000).unwrap();
         bob.receive(&envelopes[1], 1000).unwrap();
-        assert_eq!(bob.incoming_files()[0].received(), 1);
+        assert_eq!(bob.incoming_files()[0].received, 1);
         for envelope in &envelopes {
             bob.receive(envelope, 1000).unwrap();
         }
