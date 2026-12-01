@@ -639,12 +639,13 @@ impl DringEngine {
             .unwrap_or(false);
         if complete {
             let file = self.incoming_files.remove(&key).expect("entrée présente");
+            let data = file.assemble();
             self.completed_files.push(files::CompletedFile {
                 transfer_id: file.transfer_id,
                 sender,
                 mime: file.mime,
                 name: file.name,
-                data: file.assemble(),
+                data,
                 received_at: now,
             });
         }
