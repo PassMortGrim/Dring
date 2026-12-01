@@ -73,9 +73,9 @@ impl IncomingFile {
         self.chunks.len() == self.total as usize
     }
 
-    /// Réassemble le fichier (consomme les chunks, dans l'ordre des seq).
-    pub fn assemble(self) -> Vec<u8> {
-        self.chunks.into_values().flatten().collect()
+    /// Réassemble le fichier (dans l'ordre des seq), sans consommer l'entrée.
+    pub fn assemble(&self) -> Vec<u8> {
+        self.chunks.values().flatten().cloned().collect()
     }
 }
 
