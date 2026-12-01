@@ -20,6 +20,8 @@ pub mod crypto;
 pub mod engine;
 // Fondations MLS (RFC 9420) : arbre, HPKE mode base, secrets d'époque.
 pub mod mls;
+// Client MLS v1 : groupes (KeyPackages signés, commits, welcomes).
+pub mod mls_group;
 pub mod sync;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "net"))]

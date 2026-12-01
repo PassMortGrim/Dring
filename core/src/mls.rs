@@ -40,6 +40,24 @@ pub enum MlsError {
     /// Longueur de clé inattendue dans une dérivation.
     #[error("dérivation : longueur de clé invalide")]
     InvalidKeyLength,
+    /// Signature Ed25519 invalide (KeyPackage, commit ou message).
+    #[error("MLS : signature invalide")]
+    BadSignature,
+    /// Encodage binaire malformé.
+    #[error("MLS : encodage malformé")]
+    BadBlob,
+    /// Commit ou message d'une autre époque.
+    #[error("MLS : mauvaise époque")]
+    WrongEpoch,
+    /// Plus de feuille libre dans l'arbre du groupe.
+    #[error("MLS : groupe plein")]
+    GroupFull,
+    /// Feuille vide ou absente (membre inconnu ou retiré).
+    #[error("MLS : membre inconnu")]
+    UnknownMember,
+    /// Cette identité est déjà membre du groupe.
+    #[error("MLS : membre déjà présent")]
+    DuplicateMember,
 }
 
 // ---------------------------------------------------------------------------
