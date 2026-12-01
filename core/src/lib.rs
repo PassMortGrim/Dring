@@ -45,7 +45,7 @@ pub mod meshtastic;
 #[cfg(all(not(target_arch = "wasm32"), feature = "net"))]
 pub mod lora;
 
-// Couche P2P v1 : enveloppe gossip (tag 0x30, pure, toujours compilée) et
+// Couche P2P v2 : enveloppe gossip (tag 0x30, pure, toujours compilée) et
 // intégration libp2p (feature "libp2p" : swarm TCP/Noise/Yamux + gossipsub
-// + découverte mDNS).
+// + mDNS avec dial automatique + kademlia v0).
 pub mod p2p;

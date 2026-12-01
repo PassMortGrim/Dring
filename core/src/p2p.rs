@@ -1,4 +1,4 @@
-//! Couche P2P v1 : enveloppe gossip, intégration libp2p et découverte LAN.
+//! Couche P2P v2 : enveloppe gossip, libp2p, mDNS (dial auto) et DHT.
 //!
 //! Deux niveaux, par ordre de confiance :
 //!
@@ -10,14 +10,13 @@
 //! 2. L'intégration libp2p (feature `libp2p`, lourde, jamais par défaut ni
 //!    pour WASM/mobile) : un swarm TCP/Noise/Yamux avec gossipsub
 //!    signé (dédup intégrée par MessageId source+séquence), découverte
-//!    de pairs en LAN par mDNS (v1), et identité dérivée de la clé
+//!    de pairs en LAN par mDNS avec dial automatique, DHT kademlia
+//!    (protocole /dring/kad/1.0.0), et identité dérivée de la clé
 //!    Ed25519 du moteur (même graine -> même PeerId).
 //!
-//! Limites v1, assumées : découverte de pairs limitée au LAN (mDNS,
-//! annonces signées, dial automatique via on_event) ; pas de DHT ni de
-//! bootstrap de salle, pas de relais circuit (rendezvous) ; hors LAN, la
-//! livraison dépend donc des pairs configurés manuellement.
-//! Voir docs/p2p-v0.md.
+//! Limites v2, assumées : kademlia v0 s'amorce sur les pairs connus
+//! (mDNS ou dial manuel), pas de rendezvous ni de relais circuit ; le
+//! bootstrap de salle reste à venir. Voir docs/p2p-v0.md.
 use thiserror::Error;
 
 /// Tag de l'enveloppe transport P2P (0x30 : hors des plages moteur
@@ -156,13 +155,16 @@ pub mod swarm {
 
     use super::topic_name;
 
-    /// Comportement du swarm v1 : gossipsub + découverte mDNS.
+    /// Comportement du swarm v2 : gossipsub + mDNS (dial auto) + kademlia.
     #[derive(NetworkBehaviour)]
     pub struct GossipBehaviour {
         /// Diffusion signée par fil (dédup MessageId source+séquence).
         pub gossipsub: libp2p::gossipsub::Behaviour,
         /// Découverte de pairs en LAN (annonces mDNS signées par PeerId).
         pub mdns: libp2p::mdns::tokio::Behaviour,
+        /// DHT v0 : table de hachage distribuée (protocole
+        /// /dring/kad/1.0.0, store mémoire).
+        pub kademlia: libp2p::kad::Behaviour<libp2p::kad::store::MemoryStore>,
     }
 
     /// Événements produits par le comportement du swarm.
@@ -176,8 +178,9 @@ pub mod swarm {
         Keypair::ed25519_from_bytes(seed)
     }
 
-    /// Swarm TCP/Noise/Yamux + gossipsub + mDNS (v1) : les pairs du LAN
-    /// s'annoncent automatiquement et sont dialés par on_event.
+    /// Swarm TCP/Noise/Yamux + gossipsub + mDNS + kademlia (v2) : les
+    /// pairs du LAN s'annoncent et sont dialés automatiquement, la DHT
+    /// s'amorce sur les pairs connus.
     pub fn build_swarm(
         keypair: Keypair,
     ) -> Result<Swarm<GossipBehaviour>, io::Error> {
@@ -200,12 +203,21 @@ pub mod swarm {
                     config,
                 )
                 .map_err(io::Error::other)?;
-                // Découverte LAN : annonces mDNS signées par PeerId (v1).
+                // Découverte LAN : annonces mDNS signées par PeerId, avec
+                // dial automatique via on_event.
                 let mdns = libp2p::mdns::tokio::Behaviour::new(
                     libp2p::mdns::Config::default(),
                     key.public().to_peer_id(),
                 )?;
-                Ok(GossipBehaviour { gossipsub, mdns })
+                // DHT v0 : protocole dédié Dring, pas d'interop IPFS.
+                let kademlia = libp2p::kad::Behaviour::with_config(
+                    key.public().to_peer_id(),
+                    libp2p::kad::store::MemoryStore::new(key.public().to_peer_id()),
+                    libp2p::kad::Config::new(libp2p::StreamProtocol::new(
+                        "/dring/kad/1.0.0",
+                    )),
+                );
+                Ok(GossipBehaviour { gossipsub, mdns, kademlia })
             })
             .map_err(io::Error::other)?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
@@ -274,6 +286,27 @@ pub mod swarm {
         dialled
     }
 
+    /// Ajoute une adresse de pair connue à la table kademlia (amorçage
+    /// manuel de la DHT ; le reste vient de mDNS et des requêtes).
+    pub fn kademlia_add_address(
+        swarm: &mut Swarm<GossipBehaviour>,
+        peer_id: PeerId,
+        addr: libp2p::Multiaddr,
+    ) {
+        swarm.behaviour_mut().kademlia.add_address(&peer_id, addr);
+    }
+
+    /// Lance le bootstrap kademlia (au moins un pair connu requis).
+    pub fn kademlia_bootstrap(
+        swarm: &mut Swarm<GossipBehaviour>,
+    ) -> Result<libp2p::kad::QueryId, io::Error> {
+        swarm
+            .behaviour_mut()
+            .kademlia
+            .bootstrap()
+            .map_err(io::Error::other)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -322,6 +355,14 @@ pub mod swarm {
             });
             // Un événement non-mDNS ne déclenche aucun dial.
             assert!(on_event(&mut swarm, ev).is_empty());
+        }
+
+        #[tokio::test]
+        async fn kademlia_bootstrap_without_peers_fails() {
+            let mut swarm =
+                build_swarm(keypair_from_seed([12u8; 32]).expect("keypair")).expect("swarm");
+            // Sans pair connu, le bootstrap kademlia échoue proprement.
+            assert!(kademlia_bootstrap(&mut swarm).is_err());
         }
     }
 }
