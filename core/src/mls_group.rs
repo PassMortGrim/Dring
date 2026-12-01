@@ -166,7 +166,8 @@ fn node_pk(tree: &[Node], idx: usize) -> Result<[u8; 32], MlsError> {
 }
 
 fn hpke_pk_of(sk: &[u8; 32]) -> [u8; 32] {
-    *PublicKey::from(StaticSecret::from(*sk)).as_bytes()
+    let secret = StaticSecret::from(*sk);
+    *PublicKey::from(&secret).as_bytes()
 }
 
 /// Secret du nœud parent à partir du secret du nœud enfant.
