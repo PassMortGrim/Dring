@@ -31,17 +31,33 @@ func NewDeliverer(webhookURL, secret, deviceID string, hc HTTP) (*Deliverer, err
 	return &Deliverer{url: webhookURL, secret: secret, deviceID: deviceID, http: hc}, nil
 }
 
-// Deliver dépose le message dans la boîte du pont côté serveur.
+// wireEnvelope est la forme JSON de l'enveloppe déposée au serveur.
+type wireEnvelope struct {
+	EventID           string        `json:"event_id"`
+	RecipientDeviceID string        `json:"recipient_device_id"`
+	Thread            string        `json:"thread"`
+	Sender            string        `json:"sender"`
+	Text              string        `json:"text"`
+	Media             *MediaContent `json:"media,omitempty"`
+}
+
+// Deliver dépose le message dans la boîte du pont côté serveur ; le
+// média éventuel voyage en base64 dans la même enveloppe (borné à
+// MaxMediaBytes, validé ici avant l'envoi).
 func (d *Deliverer) Deliver(ctx context.Context, m Message) error {
 	if m.EventID == "" {
 		return fmt.Errorf("matrix: event_id manquant")
 	}
-	raw, err := json.Marshal(map[string]string{
-		"event_id":            m.EventID,
-		"recipient_device_id": d.deviceID,
-		"thread":              m.Thread,
-		"sender":              m.Sender,
-		"text":                m.Text,
+	if m.Media != nil && len(m.Media.Data) > MaxMediaBytes {
+		return fmt.Errorf("matrix: média de %d octets, borné à %d", len(m.Media.Data), MaxMediaBytes)
+	}
+	raw, err := json.Marshal(wireEnvelope{
+		EventID:           m.EventID,
+		RecipientDeviceID: d.deviceID,
+		Thread:            m.Thread,
+		Sender:            m.Sender,
+		Text:              m.Text,
+		Media:             m.Media,
 	})
 	if err != nil {
 		return err

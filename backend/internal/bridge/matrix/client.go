@@ -1,12 +1,15 @@
-// Package matrix implémente le pont v0 entre Dring et Matrix : un
-// client minimal de l'API client-serveur (whoami, join, send, sync) et
+// Package matrix implémente le pont entre Dring et Matrix : un client
+// minimal de l'API client-serveur (whoami, join, send, sync, médias) et
 // la correspondance messages Dring <-> événements m.room.message.
 //
-// V0 : texte uniquement, une salle Matrix par fil Dring ; médias,
-// réactions et E2EE Matrix (pont non chiffré, comme tout pont simple)
-// restent à faire. L'identité Dring voyage dans les champs
-// dev.dring.thread et dev.dring.sender du contenu : le fil et l'auteur
-// Dring survivent au passage par Matrix sans dépendre des MXID.
+// V1 : texte ET médias (m.image/m.file/m.audio/m.video) : upload vers
+// mxc:// pour les sortants, téléchargement borné (8 Mio) pour les
+// entrants ; les octets transitent ensuite par le chunking E2EE du
+// moteur côté client Dring. Une salle Matrix par fil Dring. E2EE Matrix
+// et réactions restent à faire (pont non chiffré, comme tout pont
+// simple). L'identité Dring voyage dans les champs dev.dring.thread et
+// dev.dring.sender du contenu : le fil et l'auteur Dring survivent au
+// passage par Matrix sans dépendre des MXID.
 package matrix
 
 import (
@@ -27,6 +30,10 @@ const (
 	ThreadKey = "dev.dring.thread"
 	SenderKey = "dev.dring.sender"
 )
+
+// MaxMediaBytes borne la taille d'un média transitant par le pont
+// (aligné sur MAX_FILE_BYTES du moteur : 8 Mio).
+const MaxMediaBytes = 8 << 20
 
 // HTTP isole le transport (client réel ou serveur de test httptest).
 type HTTP interface {
@@ -90,6 +97,78 @@ func (c *Client) SendText(ctx context.Context, roomID, body string, extra map[st
 	for k, v := range extra {
 		content[k] = v
 	}
+	return c.sendEvent(ctx, roomID, content)
+}
+
+// SendMedia téléverse le contenu (mxc://) puis dépose l'événement
+// m.image/m.audio/m.video/m.file correspondant (info mimetype/size).
+func (c *Client) SendMedia(ctx context.Context, roomID string, m Message, data []byte) (string, error) {
+	if m.Media == nil {
+		return "", fmt.Errorf("matrix: pas de média dans le message")
+	}
+	if len(data) == 0 || len(data) > MaxMediaBytes {
+		return "", fmt.Errorf("matrix: média de %d octets, borné à %d", len(data), MaxMediaBytes)
+	}
+	if strings.TrimSpace(m.Media.Name) == "" {
+		return "", fmt.Errorf("matrix: nom de fichier manquant")
+	}
+	q := url.Values{}
+	q.Set("filename", m.Media.Name)
+	raw, err := c.doRaw(ctx, http.MethodPut, "/_matrix/media/v3/upload?"+q.Encode(), m.Media.MimeType, data, 1<<20)
+	if err != nil {
+		return "", err
+	}
+	var up struct {
+		ContentURI string `json:"content_uri"`
+	}
+	if err := json.Unmarshal(raw, &up); err != nil || !strings.HasPrefix(up.ContentURI, "mxc://") {
+		return "", fmt.Errorf("matrix: upload sans content_uri")
+	}
+	msgtype := "m.file"
+	switch {
+	case strings.HasPrefix(m.Media.MimeType, "image/"):
+		msgtype = "m.image"
+	case strings.HasPrefix(m.Media.MimeType, "audio/"):
+		msgtype = "m.audio"
+	case strings.HasPrefix(m.Media.MimeType, "video/"):
+		msgtype = "m.video"
+	}
+	content := map[string]any{
+		"msgtype":  msgtype,
+		"body":     m.Media.Name,
+		"url":      up.ContentURI,
+		"info":     map[string]any{"mimetype": m.Media.MimeType, "size": len(data)},
+		ThreadKey:  m.Thread,
+		SenderKey:  m.Sender,
+	}
+	return c.sendEvent(ctx, roomID, content)
+}
+
+// DownloadMedia télécharge un média depuis son URI mxc://, borné à
+// MaxMediaBytes (le pont ne relaie rien de plus gros).
+func (c *Client) DownloadMedia(ctx context.Context, mxc string) ([]byte, error) {
+	rest := strings.TrimPrefix(mxc, "mxc://")
+	parts := strings.SplitN(rest, "/", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return nil, fmt.Errorf("matrix: mxc invalide : %q", mxc)
+	}
+	path := "/_matrix/media/v3/download/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1])
+	data, err := c.doRaw(ctx, http.MethodGet, path, "", nil, MaxMediaBytes+1)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("matrix: média vide")
+	}
+	if len(data) > MaxMediaBytes {
+		return nil, fmt.Errorf("matrix: média de %d octets, borné à %d", len(data), MaxMediaBytes)
+	}
+	return data, nil
+}
+
+// sendEvent dépose un m.room.message (texte ou média) avec txn id
+// idempotent.
+func (c *Client) sendEvent(ctx context.Context, roomID string, content map[string]any) (string, error) {
 	txn := fmt.Sprintf("dring-%d-%d", time.Now().UnixMilli(), c.txn.Add(1))
 	path := "/_matrix/client/v3/rooms/" + url.PathEscape(roomID) +
 		"/send/m.room.message/" + url.PathEscape(txn)
@@ -145,38 +224,17 @@ func (c *Client) Sync(ctx context.Context, since string, timeoutMS int) (*Sync, 
 // do exécute une requête API et décode la réponse ; les erreurs HTTP
 // Matrix (errcode/error) sont reportées telles quelles.
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
-	var reader io.Reader
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
+		encoded, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		reader = bytes.NewReader(raw)
+		raw = encoded
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.homeserver+path, reader)
+	data, err := c.doRaw(ctx, method, path, "application/json", raw, 4<<20)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode >= 300 {
-		var herr struct {
-			Code    string `json:"errcode"`
-			Message string `json:"error"`
-		}
-		_ = json.Unmarshal(data, &herr)
-		return fmt.Errorf("matrix: %s %s: HTTP %d %s %s", method, path, resp.StatusCode, herr.Code, herr.Message)
 	}
 	if out != nil && len(data) > 0 {
 		return json.Unmarshal(data, out)
@@ -184,16 +242,63 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	return nil
 }
 
-// Message est le pivot Dring <-> Matrix (v0 : texte, fil, auteur).
+// doRaw exécute une requête et renvoie les octets bruts de la réponse
+// (corps JSON ou média), bornés à limit octets.
+func (c *Client) doRaw(ctx context.Context, method, path, contentType string, body []byte, limit int64) ([]byte, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.homeserver+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		var herr struct {
+			Code    string `json:"errcode"`
+			Message string `json:"error"`
+		}
+		_ = json.Unmarshal(data, &herr)
+		return nil, fmt.Errorf("matrix: %s %s: HTTP %d %s %s", method, path, resp.StatusCode, herr.Code, herr.Message)
+	}
+	return data, nil
+}
+
+// MediaContent décrit un média Matrix attaché à un message : métadonnées
+// côté entrant (mxc à télécharger), octets une fois téléchargés (base64
+// en JSON vers le serveur Dring, bornés à MaxMediaBytes).
+type MediaContent struct {
+	MimeType string `json:"mime"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Mxc      string `json:"mxc,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+}
+
+// Message est le pivot Dring <-> Matrix (texte ou média, fil, auteur).
 type Message struct {
-	EventID string // event_id Matrix (déduplication bout en bout)
-	Thread  string // fil Dring (salle Matrix par défaut)
-	Sender  string // identité Dring de l'auteur (pseudonyme)
-	Text    string
+	EventID string        // event_id Matrix (déduplication bout en bout)
+	Thread  string        // fil Dring (salle Matrix par défaut)
+	Sender  string        // identité Dring de l'auteur (pseudonyme)
+	Text    string        // corps texte (légende du média le cas échéant)
+	Media   *MediaContent // nil pour un message texte
 	SentAt  time.Time
 }
 
-// DringContent construit le contenu Matrix d'un message Dring.
+// DringContent construit le contenu Matrix d'un message Dring (texte).
 func DringContent(m Message) map[string]any {
 	return map[string]any{
 		"msgtype":  "m.text",
@@ -204,20 +309,39 @@ func DringContent(m Message) map[string]any {
 }
 
 // FromEvent convertit un événement Matrix en message Dring ; ok=false
-// pour ce que le pont v0 ignore : non-messages, types non textuels,
-// échos locaux (nos propres envois), corps vides.
+// pour ce que le pont ignore : non-messages, types non pris en charge
+// (réactions...), échos locaux (nos propres envois), contenus vides.
 func FromEvent(roomID string, ev Event, self string) (Message, bool) {
 	if ev.Type != "m.room.message" || ev.Sender == "" || ev.Sender == self {
 		return Message{}, false
 	}
-	if ev.Content == nil || ev.Content["msgtype"] != "m.text" {
+	if ev.Content == nil {
 		return Message{}, false
 	}
+	msgtype, _ := ev.Content["msgtype"].(string)
 	body, _ := ev.Content["body"].(string)
-	if strings.TrimSpace(body) == "" {
+	m := Message{EventID: ev.EventID, Thread: roomID, Sender: ev.Sender, Text: body}
+	switch msgtype {
+	case "m.text":
+		if strings.TrimSpace(body) == "" {
+			return Message{}, false
+		}
+	case "m.image", "m.file", "m.audio", "m.video":
+		murl, _ := ev.Content["url"].(string)
+		if !strings.HasPrefix(murl, "mxc://") {
+			return Message{}, false
+		}
+		media := &MediaContent{Name: body, Mxc: murl}
+		if info, ok := ev.Content["info"].(map[string]any); ok {
+			media.MimeType, _ = info["mimetype"].(string)
+			if size, ok := info["size"].(float64); ok && size > 0 {
+				media.Size = int64(size)
+			}
+		}
+		m.Media = media
+	default:
 		return Message{}, false
 	}
-	m := Message{EventID: ev.EventID, Thread: roomID, Sender: ev.Sender, Text: body}
 	if ev.OriginServerTS > 0 {
 		m.SentAt = time.UnixMilli(ev.OriginServerTS).UTC()
 	}
