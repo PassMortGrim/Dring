@@ -67,7 +67,31 @@ func main() {
 		}
 	}
 
+	// Livraison des entrants vers le serveur Dring (webhook secret
+	// partagé) ; sans configuration, v0 journalise seulement.
+	var deliverer *matrix.Deliverer
+	webhookURL := env("DRING_BRIDGE_WEBHOOK_URL", "")
+	webhookSecret := env("DRING_BRIDGE_WEBHOOK_SECRET", "")
+	recipientDevice := env("DRING_BRIDGE_DEVICE_ID", "")
+	if webhookURL != "" && webhookSecret != "" && recipientDevice != "" {
+		d, err := matrix.NewDeliverer(webhookURL, webhookSecret, recipientDevice, http.DefaultClient)
+		if err != nil {
+			log.Fatalf("livreur webhook : %v", err)
+		}
+		deliverer = d
+		log.Printf("mode entrant : webhook serveur branché (appareil %s)", recipientDevice)
+	} else {
+		log.Printf("mode entrant : journalisation seule (DRING_BRIDGE_WEBHOOK_URL/SECRET/DEVICE_ID vides)")
+	}
+
 	inbound := func(m matrix.Message) {
+		if deliverer != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := deliverer.Deliver(ctx, m); err != nil {
+				log.Printf("[webhook] échec : %v", err)
+			}
+		}
 		log.Printf("[reçu] salle=%s auteur=%s : %s", m.Thread, m.Sender, m.Text)
 	}
 	bridge := matrix.NewBridge(client, self, defaultRoom, inbound)

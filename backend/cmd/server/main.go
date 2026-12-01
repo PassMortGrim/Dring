@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/PassMortGrim/Dring/backend/internal/auth"
+	"github.com/PassMortGrim/Dring/backend/internal/bridge"
 	"github.com/PassMortGrim/Dring/backend/internal/call"
 	"github.com/PassMortGrim/Dring/backend/internal/config"
 	"github.com/PassMortGrim/Dring/backend/internal/media"
@@ -95,6 +96,24 @@ func main() {
 		}
 	}
 	relay.Register(app, log, relayStore, relayNoise)
+
+	// Pont Matrix (v0, non chiffré côté Matrix) : boîte à messages dédiée
+	// pour les entrées du pont, auth par secret partagé, purge au TTL.
+	// DRING_BRIDGE_SECRET vide : pont désactivé (aucune route déposée).
+	if cfg.BridgeSecret != "" {
+		var bridgeStore bridge.Store
+		if cfg.RelayStore == "memory" {
+			bridgeStore = bridge.NewMemoryStore()
+		} else {
+			bs, err := bridge.NewPostgresStore(ctx, pool)
+			if err != nil {
+				log.Error("bridge store initialization failed", "err", err)
+				os.Exit(1)
+			}
+			bridgeStore = bs
+		}
+		bridge.Register(app, log, bridgeStore, cfg.BridgeSecret, cfg.EnvelopeTTL, authMw)
+	}
 
 	// Purge RGPD : enveloppes expirées, métadonnées d'appels à J+7.
 	purge.Start(pool, log, time.Hour)
