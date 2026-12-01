@@ -14,7 +14,7 @@
 //!    Ed25519 du moteur (même graine -> même PeerId).
 //!
 //! Limites v1, assumées : découverte de pairs limitée au LAN (mDNS,
-//! annonces signées, dial à la charge de l'hôte) ; pas de DHT ni de
+//! annonces signées, dial automatique via on_event) ; pas de DHT ni de
 //! bootstrap de salle, pas de relais circuit (rendezvous) ; hors LAN, la
 //! livraison dépend donc des pairs configurés manuellement.
 //! Voir docs/p2p-v0.md.
@@ -149,6 +149,7 @@ pub mod swarm {
     use std::io;
     use std::time::Duration;
 
+    use libp2p::PeerId;
     use libp2p::identity::Keypair;
     use libp2p::swarm::NetworkBehaviour;
     use libp2p::Swarm;
@@ -164,6 +165,9 @@ pub mod swarm {
         pub mdns: libp2p::mdns::tokio::Behaviour,
     }
 
+    /// Événements produits par le comportement du swarm.
+    pub type GossipEvent = <GossipBehaviour as NetworkBehaviour>::ToSwarm;
+
     /// Keypair libp2p dérivé de la graine Ed25519 du moteur : même
     /// identité à chaque lancement pour un appareil donné.
     pub fn keypair_from_seed(
@@ -173,7 +177,7 @@ pub mod swarm {
     }
 
     /// Swarm TCP/Noise/Yamux + gossipsub + mDNS (v1) : les pairs du LAN
-    /// s'annoncent automatiquement, le dial reste à la charge de l'hôte.
+    /// s'annoncent automatiquement et sont dialés par on_event.
     pub fn build_swarm(
         keypair: Keypair,
     ) -> Result<Swarm<GossipBehaviour>, io::Error> {
@@ -239,10 +243,40 @@ pub mod swarm {
         swarm.dial(addr).map_err(io::Error::other)
     }
 
+    /// Écoute sur une adresse (dial entrant ; requis pour être un
+    /// serveur kademlia).
+    pub fn listen(
+        swarm: &mut Swarm<GossipBehaviour>,
+        addr: &str,
+    ) -> Result<libp2p::swarm::ListenerId, io::Error> {
+        let addr: libp2p::Multiaddr = addr.parse().map_err(io::Error::other)?;
+        swarm.listen_on(addr).map_err(io::Error::other)
+    }
+
+    /// Réagit aux événements du swarm : dial automatique des pairs
+    /// découverts par mDNS (les pairs déjà connectés sont ignorés).
+    /// Renvoie les PeerId dialés lors de cet événement.
+    pub fn on_event(
+        swarm: &mut Swarm<GossipBehaviour>,
+        event: GossipEvent,
+    ) -> Vec<PeerId> {
+        let mut dialled = Vec::new();
+        if let GossipEvent::Mdns(libp2p::mdns::Event::Discovered(peers)) = event {
+            for (peer_id, addr) in peers {
+                if swarm.is_connected(&peer_id) {
+                    continue;
+                }
+                if swarm.dial(addr).is_ok() {
+                    dialled.push(peer_id);
+                }
+            }
+        }
+        dialled
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
-        use libp2p::PeerId;
 
         // mDNS crée un socket netlink qui exige un contexte Tokio : les
         // tests swarm tournent donc dans un runtime tokio.
@@ -276,6 +310,18 @@ pub mod swarm {
                 build_swarm(keypair_from_seed([10u8; 32]).expect("keypair")).expect("swarm");
             // Une multiaddr invalide est rejetée avant tout dial réseau.
             assert!(dial(&mut swarm, "pas-une-multiaddr").is_err());
+        }
+
+        #[tokio::test]
+        async fn on_event_ignores_non_mdns() {
+            let mut swarm =
+                build_swarm(keypair_from_seed([11u8; 32]).expect("keypair")).expect("swarm");
+            let ev = GossipEvent::Gossipsub(libp2p::gossipsub::Event::Subscribed {
+                peer_id: PeerId::random(),
+                topic: libp2p::gossipsub::TopicHash::from_raw("dring/v1/t"),
+            });
+            // Un événement non-mDNS ne déclenche aucun dial.
+            assert!(on_event(&mut swarm, ev).is_empty());
         }
     }
 }

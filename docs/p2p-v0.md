@@ -18,14 +18,16 @@ désormais s'intégrer à libp2p, sans jamais en dépendre par défaut.
   moteur (même appareil -> même PeerId, testé).
 - API : `swarm::build_swarm(keypair)`, `swarm::subscribe(&mut swarm,
   fil)`, `swarm::publish(&mut swarm, fil, enveloppe)`,
-  `swarm::dial(&mut swarm, multiaddr)`,
+  `swarm::dial(&mut swarm, multiaddr)`, `swarm::listen(&mut swarm, addr)`,
+  `swarm::on_event(&mut swarm, event)` (dial automatique des pairs mDNS),
   `swarm::keypair_from_seed([u8; 32])`.
 
 ## Historique
 
 - v0 : enveloppe 0x30 + swarm gossipsub (TCP/Noise/Yamux).
 - v1 : découverte de pairs en LAN par mDNS (annonces signées par
-  PeerId) et `swarm::dial` pour appeler un pair par multiaddr.
+  PeerId), `swarm::dial` pour appeler un pair par multiaddr et
+  `swarm::on_event` pour dialer automatiquement les pairs découverts.
 
 ## Ce qui est volontairement absent (v1)
 
