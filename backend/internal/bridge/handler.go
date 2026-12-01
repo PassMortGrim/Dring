@@ -1,6 +1,6 @@
 // Webhook d'entrée du pont : les messages Matrix (texte ou média)
 // déposés ici attendent dans une boîte par appareil, puis sont
-// retirés par le client Dring (long-poll léger par fetch).
+// retirés par le client Dring (fetch authentifié par jeton d'appareil).
 package bridge
 
 import (
@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/valyala/fasthttp"
 
 	"github.com/PassMortGrim/Dring/backend/internal/bridge/matrix"
 )
@@ -122,8 +121,5 @@ func Register(app *fiber.App, store Store, secret string, logger *slog.Logger) {
 		}
 		return c.JSON(fiber.Map{"messages": out})
 	})
-	logger.Info("pont activé", "boîte", "webhook + fetch")
+	logger.Info("pont activé", "rétention", Expiration.String())
 }
-
-// keep fasthttp import (fiber dependency directe pour les tests de statut)
-var _ = fasthttp.StatusCreated
