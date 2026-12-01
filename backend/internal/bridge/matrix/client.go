@@ -186,10 +186,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 
 // Message est le pivot Dring <-> Matrix (v0 : texte, fil, auteur).
 type Message struct {
-	Thread string // fil Dring (salle Matrix par défaut)
-	Sender string // identité Dring de l'auteur (pseudonyme)
-	Text   string
-	SentAt time.Time
+	EventID string // event_id Matrix (déduplication bout en bout)
+	Thread  string // fil Dring (salle Matrix par défaut)
+	Sender  string // identité Dring de l'auteur (pseudonyme)
+	Text    string
+	SentAt  time.Time
 }
 
 // DringContent construit le contenu Matrix d'un message Dring.
@@ -216,7 +217,7 @@ func FromEvent(roomID string, ev Event, self string) (Message, bool) {
 	if strings.TrimSpace(body) == "" {
 		return Message{}, false
 	}
-	m := Message{Thread: roomID, Sender: ev.Sender, Text: body}
+	m := Message{EventID: ev.EventID, Thread: roomID, Sender: ev.Sender, Text: body}
 	if ev.OriginServerTS > 0 {
 		m.SentAt = time.UnixMilli(ev.OriginServerTS).UTC()
 	}
