@@ -5,7 +5,7 @@
 //! X3DH à la première session) et voyage comme une enveloppe opaque de
 //! plus. Format du payload (dans le plaintext pairwise) :
 //!
-//! ```
+//! ```text
 //! [0x11][transfer_id 8][total u16 BE][seq u16 BE][mime_len u8][mime]
 //! [name_len u8][name][data]
 //! ```
