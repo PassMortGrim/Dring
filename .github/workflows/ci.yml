@@ -37,6 +37,20 @@ jobs:
       - name: Résoudre les modules (go.mod/go.sum)
         working-directory: backend
         run: go mod tidy
+      # go.sum versionné : le tidy est un no-op ensuite (builds
+      # reproductibles, plus de dépendance à la résolution au run).
+      - name: Versionner go.sum (généré une fois puis commité)
+        working-directory: backend
+        if: github.event_name == 'push'
+        run: |
+          if [ ! -s go.sum ]; then
+            git config user.email "ci@dring.local"
+            git config user.name "CI Dring"
+            git add go.sum
+            git commit -m "backend : versionner go.sum (généré par go mod tidy)"
+            git push
+            echo "go.sum commité : la run suivante en hérite."
+          fi
       - name: Vet
         working-directory: backend
         run: go vet ./...
