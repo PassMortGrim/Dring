@@ -292,19 +292,21 @@ mod tests {
     #[test]
     fn duplicate_chunk_ignored() {
         let (mut alice, mut bob) = pair();
-        let data = vec![9u8; 60_000];
+        let data = vec![9u8; 100_000];
         alice
             .send_file(&bob.identity(), "text/plain", "doublon.txt", &data, 1000)
             .unwrap();
         let envelopes = alice.transmissions_due(1000);
-        assert!(envelopes.len() >= 2);
+        assert!(envelopes.len() >= 3);
+        // La première enveloppe (SessionRequest) établit la session.
+        bob.receive(&envelopes[0], 1000).unwrap();
         // Le même chunk livré deux fois ne compte qu'une fois.
         bob.receive(&envelopes[1], 1000).unwrap();
         bob.receive(&envelopes[1], 1000).unwrap();
-        assert_eq!(bob.incoming_files()[0].received, 1);
-        for envelope in &envelopes {
-            bob.receive(envelope, 1000).unwrap();
-        }
+        assert_eq!(bob.incoming_files()[0].received, 2);
+        // Dernier chunk : le fichier n'est complété qu'une seule fois.
+        bob.receive(&envelopes[2], 1000).unwrap();
+        assert!(bob.incoming_files().is_empty());
         assert_eq!(bob.take_completed_files().len(), 1);
     }
 }
