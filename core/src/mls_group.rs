@@ -51,8 +51,6 @@ const MAX_CAPACITY: usize = 256;
 /// Un ciphertext HPKE par nœud destinataire, pour chaque niveau de chemin.
 type PathCiphertexts = Vec<Vec<([u8; 32], Vec<u8>)>>;
 
-/// Erreurs de haut niveau réutilisées depuis [crate::mls::MlsError].
-
 /// KeyPackage signé : identité Ed25519 + clé HPKE X25519 de feuille.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyPackage {
@@ -772,7 +770,7 @@ impl MlsGroup {
     }
 
     pub fn leaf_count(&self) -> usize {
-        (self.tree.len() + 1) / 2
+        (self.tree.len() + 1).div_ceil(2)
     }
 
     /// KeyPackages des membres présents (feuilles non vides).
