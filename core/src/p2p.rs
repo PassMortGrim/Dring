@@ -248,9 +248,9 @@ pub mod swarm {
     pub fn listen(
         swarm: &mut Swarm<GossipBehaviour>,
         addr: &str,
-    ) -> Result<libp2p::swarm::ListenerId, io::Error> {
+    ) -> Result<(), io::Error> {
         let addr: libp2p::Multiaddr = addr.parse().map_err(io::Error::other)?;
-        swarm.listen_on(addr).map_err(io::Error::other)
+        swarm.listen_on(addr).map(|_| ()).map_err(io::Error::other)
     }
 
     /// Réagit aux événements du swarm : dial automatique des pairs
