@@ -192,7 +192,7 @@ fn kem_shared_secret(dh: &[u8], enc: &[u8; 32], pk_r: &[u8; 32]) -> Result<[u8; 
 }
 
 /// Ordonnanceur de clés HPKE en mode base (RFC 9180 §5.1), seq = 0.
-fn key_schedule(shared_secret: &[u8; 32], info: &[u8]) -> Result<(HpkeCtx), MlsError> {
+fn key_schedule(shared_secret: &[u8; 32], info: &[u8]) -> Result<HpkeCtx, MlsError> {
     let psk_id_hash = labeled_extract(b"", "psk_id_hash", b"");
     let info_hash = labeled_extract(b"", "info_hash", info);
     let mut ks_context = Vec::with_capacity(65);
