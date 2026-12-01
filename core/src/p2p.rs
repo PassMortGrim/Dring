@@ -173,28 +173,31 @@ pub mod swarm {
     pub fn build_swarm(
         keypair: Keypair,
     ) -> Result<Swarm<GossipBehaviour>, io::Error> {
-        libp2p::SwarmBuilder::with_existing_identity(keypair)
+        let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
             .with_tcp(
                 libp2p::tcp::Config::default(),
                 libp2p::noise::Config::new,
                 libp2p::yamux::Config::default,
-            )?
+            )
+            .map_err(io::Error::other)?
             .with_behaviour(|key| {
                 let config = libp2p::gossipsub::ConfigBuilder::default()
                     .heartbeat_interval(Duration::from_secs(1))
                     .validation_mode(libp2p::gossipsub::ValidationMode::Strict)
                     .build()
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                    .map_err(io::Error::other)?;
                 let gossipsub = libp2p::gossipsub::Behaviour::new(
                     libp2p::gossipsub::MessageAuthenticity::Signed(key.clone()),
                     config,
                 )
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                .map_err(io::Error::other)?;
                 Ok(GossipBehaviour { gossipsub })
-            })?
+            })
+            .map_err(io::Error::other)?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
-            .build()
+            .build();
+        Ok(swarm)
     }
 
     /// Abonnement au topic d'un fil.
