@@ -428,7 +428,8 @@ impl MlsGroup {
             }
             match &group.tree[leaf_index(i, capacity)?] {
                 Node::Leaf(kp) => welcomes.push(group.welcome_for(i, kp.hpke_pk, rng)?),
-                Node::Blank | Node::Parent(_) => return Err(MlsError::BadBlob),
+                // Feuille libre (capacité > membres) : rien à accueillir.
+                Node::Blank | Node::Parent(_) => {}
             }
         }
         Ok((group, welcomes))
@@ -1021,11 +1022,14 @@ mod tests {
             MlsGroup::new_group([5u8; 32], id0, 0, &[kp0, kp1], 2, &mut rng).unwrap();
         let mut g1 = MlsGroup::join(&welcomes[0], sk1, id1).unwrap();
 
-        // Commit dont la signature est altérée.
-        let mut commit = g0.self_update(&mut rng).unwrap();
-        let n = commit.len();
-        commit[n - 1] ^= 1;
-        assert!(matches!(g1.apply_commit(&commit), Err(MlsError::BadSignature)));
+        // Commit dont la signature est altérée : rejeté, mais le commit
+        // légitime correspondant reste applicable (mêmes epoch).
+        let commit = g0.self_update(&mut rng).unwrap();
+        let mut falsifie = commit.clone();
+        let n = falsifie.len();
+        falsifie[n - 1] ^= 1;
+        assert!(matches!(g1.apply_commit(&falsifie), Err(MlsError::BadSignature)));
+        assert!(matches!(g1.apply_commit(&commit), Ok(_)));
 
         // KeyPackage forgé (signature invalide) refusé à l'ajout.
         let mut bad = KeyPackage::sign(&id0, hpke_pk_of(&[3u8; 32]));
@@ -1046,7 +1050,7 @@ mod tests {
         let (id0, kp0, _) = ident(1);
         let (_, kp1, _) = ident(2);
         let (mut g, _) =
-            MlsGroup::new_group([7u8; 32], id0, 0, &[kp0, kp1.clone()], 2, &mut rng).unwrap();
+            MlsGroup::new_group([7u8; 32], id0, 0, &[kp0, kp1.clone()], 4, &mut rng).unwrap();
         assert!(matches!(g.add_member(kp1, &mut rng), Err(MlsError::DuplicateMember)));
         let (_, kp2, _) = ident(3);
         let (_, kp3, _) = ident(4);

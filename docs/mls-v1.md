@@ -26,7 +26,7 @@ des fondations à un **client MLS v1 utilisable**, testé de bout en bout.
   chiffrés AES-256-GCM avec `encryption_secret`, nonce dérivé par
   séquence, AAD = en-tête, signature Ed25519 de l'expéditeur.
 - **Retrait** : feuille vidée + renouvellement du signataire ; les
-  messages de l)ex-membre sont rejetés (mauvaise époque, puis feuille
+  messages de l’ex-membre sont rejetés (mauvaise époque, puis feuille
   inconnue).
 
 ## Tests (cargo test -p dring-core, module mls_group)
@@ -43,9 +43,9 @@ et membre en double.
   octet pour octet ;
 - capacité fixe (les ajouts réutilisent les feuilles vides, pas de
   doublement d'arbre) ;
-- pas de dedup des séquences, pas de confirmation d)époque (membership
+- pas de dedup des séquences, pas de confirmation d’époque (membership
   tag) ;
 - retrait : la feuille est vidée mais les parents gardent leurs clés
   (la résolution côté secret n'est pas blanchie) ;
-- transport : les commits/welcomes sont des blobs que l)hôte distribue
+- transport : les commits/welcomes sont des blobs que l’hôte distribue
   (par exemple dans les sessions pairwise Dring existantes).
