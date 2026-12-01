@@ -1,4 +1,4 @@
-//! Couche P2P v0 : enveloppe gossip et intégration libp2p.
+//! Couche P2P v1 : enveloppe gossip, intégration libp2p et découverte LAN.
 //!
 //! Deux niveaux, par ordre de confiance :
 //!
@@ -9,12 +9,14 @@
 //!    il n'a ni clé, ni logique de ratchet.
 //! 2. L'intégration libp2p (feature `libp2p`, lourde, jamais par défaut ni
 //!    pour WASM/mobile) : un swarm TCP/Noise/Yamux avec gossipsub
-//!    signé (dédup intégrée par MessageId source+séquence) et identité
-//!    dérivée de la clé Ed25519 du moteur (même graine -> même PeerId).
+//!    signé (dédup intégrée par MessageId source+séquence), découverte
+//!    de pairs en LAN par mDNS (v1), et identité dérivée de la clé
+//!    Ed25519 du moteur (même graine -> même PeerId).
 //!
-//! Limites v0, assumées : pas de découverte de pairs (pas de mDNS/DHT),
-//! pas de bootstrap de salle, pas de relais circuit (rendezvous) ; la
-//! livraison dépend donc des pairs configurés manuellement à ce stade.
+//! Limites v1, assumées : découverte de pairs limitée au LAN (mDNS,
+//! annonces signées, dial à la charge de l'hôte) ; pas de DHT ni de
+//! bootstrap de salle, pas de relais circuit (rendezvous) ; hors LAN, la
+//! livraison dépend donc des pairs configurés manuellement.
 //! Voir docs/p2p-v0.md.
 use thiserror::Error;
 
@@ -153,11 +155,13 @@ pub mod swarm {
 
     use super::topic_name;
 
-    /// Comportement du swarm v0 : gossipsub seul.
+    /// Comportement du swarm v1 : gossipsub + découverte mDNS.
     #[derive(NetworkBehaviour)]
     pub struct GossipBehaviour {
         /// Diffusion signée par fil (dédup MessageId source+séquence).
         pub gossipsub: libp2p::gossipsub::Behaviour,
+        /// Découverte de pairs en LAN (annonces mDNS signées par PeerId).
+        pub mdns: libp2p::mdns::tokio::Behaviour,
     }
 
     /// Keypair libp2p dérivé de la graine Ed25519 du moteur : même
@@ -168,8 +172,8 @@ pub mod swarm {
         Keypair::ed25519_from_bytes(seed)
     }
 
-    /// Swarm TCP/Noise/Yamux + gossipsub v0. Pas de découverte : les
-    /// pairs sont dialés manuellement par l'hôte (v0 assumée).
+    /// Swarm TCP/Noise/Yamux + gossipsub + mDNS (v1) : les pairs du LAN
+    /// s'annoncent automatiquement, le dial reste à la charge de l'hôte.
     pub fn build_swarm(
         keypair: Keypair,
     ) -> Result<Swarm<GossipBehaviour>, io::Error> {
@@ -192,7 +196,12 @@ pub mod swarm {
                     config,
                 )
                 .map_err(io::Error::other)?;
-                Ok(GossipBehaviour { gossipsub })
+                // Découverte LAN : annonces mDNS signées par PeerId (v1).
+                let mdns = libp2p::mdns::tokio::Behaviour::new(
+                    libp2p::mdns::Config::default(),
+                    key.public().to_peer_id(),
+                )?;
+                Ok(GossipBehaviour { gossipsub, mdns })
             })
             .map_err(io::Error::other)?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
@@ -217,6 +226,17 @@ pub mod swarm {
     ) -> Result<libp2p::gossipsub::MessageId, libp2p::gossipsub::PublishError> {
         let topic = libp2p::gossipsub::IdentTopic::new(topic_name(thread));
         swarm.behaviour_mut().gossipsub.publish(topic, envelope)
+    }
+
+    /// Dial d'un pair par multiaddr (v1 : mDNS annonce les pairs du
+    /// LAN, le dial reste à la charge de l'hôte à partir des événements
+    /// du swarm).
+    pub fn dial(
+        swarm: &mut Swarm<GossipBehaviour>,
+        addr: &str,
+    ) -> Result<(), io::Error> {
+        let addr: libp2p::Multiaddr = addr.parse().map_err(io::Error::other)?;
+        swarm.dial(addr).map_err(io::Error::other)
     }
 
     #[cfg(test)]
@@ -246,6 +266,14 @@ pub mod swarm {
                 build_swarm(keypair_from_seed([9u8; 32]).expect("keypair")).expect("swarm");
             let ok = subscribe(&mut swarm, "fil-test").expect("abonnement");
             assert!(ok);
+        }
+
+        #[test]
+        fn dial_rejects_bad_addr() {
+            let mut swarm =
+                build_swarm(keypair_from_seed([10u8; 32]).expect("keypair")).expect("swarm");
+            // Une multiaddr invalide est rejetée avant tout dial réseau.
+            assert!(dial(&mut swarm, "pas-une-multiaddr").is_err());
         }
     }
 }
