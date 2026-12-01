@@ -1,3 +1,8 @@
+Title: 
+
+URL Source: https://raw.githubusercontent.com/PassMortGrim/Dring/main/core/src/p2p.rs?cb=17961316816454855
+
+Markdown Content:
 //! Couche P2P v0 : enveloppe gossip et intégration libp2p.
 //!
 //! Deux niveaux, par ordre de confiance :
@@ -45,7 +50,8 @@ pub enum P2pError {
     ThreadTooLong,
 }
 
-/// Enveloppe transport P2P : fil de destination + flux chiffré du moteur.
+/// Enveloppe transport P2
+P : fil de destination + flux chiffré du moteur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct P2pEnvelope {
     /// Version du format (1 à ce jour).
@@ -110,7 +116,8 @@ mod tests {
         let env = P2pEnvelope {
             version: P2P_VERSION,
             thread: "!salle:matrix.exemple.fr".to_string(),
-            payload: vec![0x01, 0xAA, 0xBB],
+            payload: vec![0x01, 0xAA, 0xBB]
+,
         };
         let wire = encode(&env).expect("encodage");
         assert_eq!(wire[0], 0x30);
@@ -144,6 +151,7 @@ mod tests {
 // Intégration libp2p : uniquement feature "libp2p", jamais WASM.
 #[cfg(all(not(target_arch = "wasm32"), feature = "libp2p"))]
 pub mod swarm {
+    use std::io;
     use std::time::Duration;
 
     use libp2p::identity::Keypair;
@@ -169,32 +177,29 @@ pub mod swarm {
 
     /// Swarm TCP/Noise/Yamux + gossipsub v0. Pas de découverte : les
     /// pairs sont dialés manuellement par l'hôte (v0 assumée).
-    ///
-    /// Le comportement est construit AVANT le swarm (erreurs en
-    /// expect explicites) : `with_behaviour` de libp2p 0.54 est
-    /// infallible, il ne prend pas de closure à Result.
-    pub fn build_swarm(keypair: Keypair) -> Swarm<GossipBehaviour> {
-        let config = libp2p::gossipsub::ConfigBuilder::default()
-            .heartbeat_interval(Duration::from_secs(1))
-            .validation_mode(libp2p::gossipsub::ValidationMode::Strict)
-            .build()
-            .expect("config gossipsub valide");
-        let gossipsub = libp2p::gossipsub::Behaviour::new(
-            libp2p::gossipsub::MessageAuthenticity::Signed(keypair.clone()),
-            config,
-        )
-        .expect("comportement gossipsub valide");
-        let behaviour = GossipBehaviour { gossipsub };
-
+    pub fn build_swarm(
+        keypair: Keypair,
+    ) -> Result<Swarm<GossipBehaviour>, io::Error> {
         libp2p::SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
             .with_tcp(
                 libp2p::tcp::Config::default(),
                 libp2p::noise::Config::new,
                 libp2p::yamux::Config::default,
-            )
-            .expect("transport TCP/Noise/Yamux valide")
-            .with_behaviour(|_key| behaviour)
+            )?
+            .with_behaviour(|key| {
+                let config = libp2p::gossipsub::ConfigBuilder::default()
+                    .heartbeat_interval(Duration::from_secs(1))
+                    .validation_mode(libp2p::gossipsub::ValidationMode::Strict)
+                    .build()
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                let gossipsub = libp2p::gossipsub::Behaviour::new(
+                    libp2p::gossipsub::MessageAuthenticity::Signed(key.clone()),
+                    config,
+                )
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                Ok(GossipBehaviour { gossipsub })
+            })?
             .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
             .build()
     }
@@ -229,17 +234,20 @@ pub mod swarm {
             // de l'identité du moteur, pas générée au hasard.
             let expected =
                 PeerId::from(keypair_from_seed([7u8; 32]).expect("keypair").public());
-            let swarm = build_swarm(keypair_from_seed([7u8; 32]).expect("keypair"));
+            let swarm =
+                build_swarm(keypair_from_seed([7u8; 32]).expect("keypair")).expect("swarm");
             assert_eq!(*swarm.local_peer_id(), expected);
 
             // Une autre graine donne une autre identité.
-            let other = build_swarm(keypair_from_seed([8u8; 32]).expect("keypair"));
+            let other =
+                build_swarm(keypair_from_seed([8u8; 32]).expect("keypair")).expect("swarm");
             assert_ne!(*other.local_peer_id(), expected);
         }
 
         #[test]
         fn subscribe_ok() {
-            let mut swarm = build_swarm(keypair_from_seed([9u8; 32]).expect("keypair"));
+            let mut swarm =
+                build_swarm(keypair_from_seed([9u8; 32]).expect("keypair")).expect("swarm");
             let ok = subscribe(&mut swarm, "fil-test").expect("abonnement");
             assert!(ok);
         }
