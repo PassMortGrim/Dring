@@ -3,18 +3,21 @@ name = "dring-core"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0"
-description = "Moteur Rust de Dring : identités, chiffrement E2EE, ratchet, transports, synchro"
+description = "Moteur Rust de Dring : identit\u00e9s, chiffrement E2EE, ratchet, transports, synchro"
 repository = "https://github.com/PassMortGrim/Dring"
 
 [features]
 default = ["net"]
-# noise : session Noise XX découplée du transport (compilable pour WASM).
+# noise : session Noise XX d\u00e9coupl\u00e9e du transport (compilable pour WASM).
 noise = ["dep:snow"]
-# net : transports natifs (tokio/snow). Désactivé pour la cible WASM du client web.
+# net : transports natifs (tokio/snow). D\u00e9sactiv\u00e9 pour la cible WASM du client web.
 net = ["dep:tokio", "dep:snow", "noise"]
-# ble : adaptateur natif Bluetooth LE (btleplug). À la demande : nécessite
-# libdbus sous Linux ; jamais compilé pour la cible WASM.
+# ble : adaptateur natif Bluetooth LE (btleplug). \u00c0 la demande : n\u00e9cessite
+# libdbus sous Linux ; jamais compil\u00e9 pour la cible WASM.
 ble = ["dep:btleplug", "dep:futures", "net"]
+# libp2p : couche P2P v0 (swarm TCP/Noise/Yamux + gossipsub). D\u00e9pendance
+# lourde : jamais dans default, jamais pour WASM ni pour les builds mobiles.
+libp2p = ["dep:libp2p", "net"]
 
 [dependencies]
 aes-gcm = "0.10"
@@ -23,6 +26,9 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 futures = { version = "0.3", optional = true }
 hkdf = "0.12"
 hmac = "0.12"
+libp2p = { version = "0.54", optional = true, features = [
+    "tokio", "tcp", "noise", "yamux", "gossipsub", "macros",
+] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
