@@ -1,27 +1,36 @@
-// Boîte de réception du pont : les enveloppes déposées par le webhook
-// attendent ici que chaque appareil les récupère. En mémoire pour les
-// tests et les déploiements sans base ; en Postgres pour la persistance.
+// Package bridge branche le pont Matrix au serveur Dring.
+//
+// Le pont n'est pas chiffré côté Matrix : les messages qu'il dépose
+// ici sont en clair pour le serveur, contrairement aux enveloppes
+// opaques du service de messages. C'est un point de confiance explicite
+// (cf. docs/interop-matrix.md et docs/modele-menace.md) :
+// l'authentification pont<->serveur est un secret partagé, la remise
+// aux appareils passe par une boîte dédiée purgée au TTL applicatif
+// (RGPD), et les enveloppes E2EE ne sont jamais touchées.
 package bridge
 
 import (
+	"sort"
 	"sync"
-	"time"
 )
 
-// InboxMessage est une enveloppe en attente de retrait : texte et/ou
-// média (octets bruts, sérialisés en base64 en JSON et en JSONB côté
-// Postgres).
+// InboxMessage est un message Matrix entrant, prêt à être remis aux
+// appareils d'un utilisateur Dring.
 type InboxMessage struct {
-	EventID  string
-	Thread   string
-	Sender   string
-	Text     string
-	Media    *InboxMedia
-	Received time.Time
+	EventID           string // déduplication (event_id Matrix)
+	RecipientDeviceID string // appareil Dring destinataire
+	Thread            string // salle/fil d'origine
+	Sender            string // identité Dring ou MXID de secours
+	Text              string
+	Media             *InboxMedia // nil pour un message texte
+	CreatedAt         int64       // epoch secondes
+	ExpiresAt         int64       // epoch secondes (purge RGPD)
 }
 
-// InboxMedia porte un média entrant : octets + métadonnées (bornes
-// appliquées par le handler, cf. matrix.MaxMediaBytes).
+// InboxMedia porte un média entrant : octets bruts + métadonnées.
+// La taille est bornée par matrix.MaxMediaBytes (8 Mio), vérifiée au
+// dépôt ; en JSON les octets voyagent en base64, en JSONB côté
+// PostgreSQL.
 type InboxMedia struct {
 	MimeType string `json:"mime"`
 	Name     string `json:"name"`
@@ -29,103 +38,106 @@ type InboxMedia struct {
 	Data     []byte `json:"data"`
 }
 
-// Store est la boîte d'attente des enveloppes du pont.
+// Store est l'interface commune de la boîte à messages du pont.
 type Store interface {
-	// Accept dépose une enveloppe ; renvoie false si l'event_id a déjà
-	// été accepté pour ce destinataire (idempotence) ou si le quota est
-	// dépassé.
-	Accept(recipientDeviceID string, m InboxMessage) bool
-	// Fetch retire et renvoie les enveloppes d'un appareil, de la plus
-	// ancienne à la plus récente.
-	Fetch(recipientDeviceID string) []InboxMessage
-	// PurgeExpired supprime les enveloppes trop vieilles.
-	PurgeExpired(olderThan time.Duration) int64
+	// Accept range un message (dédupliqué par (destinataire, event_id),
+	// idempotent) ; false si le quota du destinataire est saturé.
+	Accept(m InboxMessage, maxPerRecipient int) bool
+	// Fetch remet les messages d'un appareil, triés, et les retire.
+	Fetch(recipient string, limit int) ([]InboxMessage, error)
+	// PurgeExpired supprime les expirés (RGPD) et renvoie leur nombre.
+	PurgeExpired(now int64) int
+	// PendingFor compte les messages en attente pour un appareil.
+	PendingFor(recipient string) int
 }
 
-// QuotaParDefaut : enveloppes maximales en attente par appareil.
-const QuotaParDefaut = 100
-
-// MemoryStore est un Store en mémoire, protégé par un mutex ; les
-// délais d'expiration sont appliqués à la lecture (Fetch) et par
-// PurgeExpired.
+// MemoryStore : boîte en mémoire (tests et déploiements jetables).
 type MemoryStore struct {
-	mu      sync.Mutex
-	boxes   map[string][]inboxEntry
-	seen    map[string]map[string]bool // deviceID -> eventID
-	quota   int
-	nowFn   func() time.Time
+	mu    sync.Mutex
+	boxes map[string]map[string]InboxMessage
 }
 
-type inboxEntry struct {
-	msg InboxMessage
-}
-
-// NewMemoryStore crée une boîte en mémoire (quota par défaut).
+// NewMemoryStore prépare une boîte vide.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{
-		boxes: make(map[string][]inboxEntry),
-		seen:  make(map[string]map[string]bool),
-		quota: QuotaParDefaut,
-		nowFn: func() time.Time { return time.Now().UTC() },
-	}
+	return &MemoryStore{boxes: make(map[string]map[string]InboxMessage)}
 }
 
-// Accept dépose l'enveloppe ; doublon (même event_id) ou quota dépassé
-// renvoient false.
-func (s *MemoryStore) Accept(recipientDeviceID string, m InboxMessage) bool {
+// L'implémentation mémoire satisfait l'interface.
+var _ Store = (*MemoryStore)(nil)
+
+// Accept range le message ; idempotent (même event_id -> true sans
+// doublon), false si le quota du destinataire est saturé.
+func (s *MemoryStore) Accept(m InboxMessage, maxPerRecipient int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if m.Received.IsZero() {
-		m.Received = s.nowFn()
+	box, ok := s.boxes[m.RecipientDeviceID]
+	if !ok {
+		box = make(map[string]InboxMessage)
+		s.boxes[m.RecipientDeviceID] = box
 	}
-	if s.seen[recipientDeviceID] == nil {
-		s.seen[recipientDeviceID] = make(map[string]bool)
+	if _, known := box[m.EventID]; known {
+		return true
 	}
-	if s.seen[recipientDeviceID][m.EventID] {
+	if len(box) >= maxPerRecipient {
 		return false
 	}
-	if len(s.boxes[recipientDeviceID]) >= s.quota {
-		return false
-	}
-	s.seen[recipientDeviceID][m.EventID] = true
-	s.boxes[recipientDeviceID] = append(s.boxes[recipientDeviceID], inboxEntry{msg: m})
+	box[m.EventID] = m
 	return true
 }
 
-// Fetch retire et renvoie les enveloppes de l'appareil, en ordre
-// chronologique.
-func (s *MemoryStore) Fetch(recipientDeviceID string) []InboxMessage {
+// Fetch remet les messages d'un appareil (du plus ancien au plus
+// récent) et les retire : rien n'est livré deux fois.
+func (s *MemoryStore) Fetch(recipient string, limit int) ([]InboxMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]InboxMessage, 0, len(s.boxes[recipientDeviceID]))
-	for _, e := range s.boxes[recipientDeviceID] {
-		out = append(out, e.msg)
+	box, ok := s.boxes[recipient]
+	if !ok {
+		return nil, nil
 	}
-	delete(s.boxes, recipientDeviceID)
-	return out
+	out := make([]InboxMessage, 0, len(box))
+	for _, m := range box {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].EventID < out[j].EventID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	for _, m := range out {
+		delete(box, m.EventID)
+	}
+	if len(box) == 0 {
+		delete(s.boxes, recipient)
+	}
+	return out, nil
 }
 
-// PurgeExpired supprime les enveloppes plus vieilles que olderThan et
-// renvoie leur nombre.
-func (s *MemoryStore) PurgeExpired(olderThan time.Duration) int64 {
+// PurgeExpired supprime les messages expirés et renvoie leur nombre.
+func (s *MemoryStore) PurgeExpired(now int64) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var purged int64
-	limite := s.nowFn().Add(-olderThan)
-	for dev, box := range s.boxes {
-		kept := box[:0]
-		for _, e := range box {
-			if e.msg.Received.Before(limite) {
-				purged++
-				continue
+	removed := 0
+	for recipient, box := range s.boxes {
+		for id, m := range box {
+			if m.ExpiresAt <= now {
+				delete(box, id)
+				removed++
 			}
-			kept = append(kept, e)
 		}
-		if len(kept) == 0 {
-			delete(s.boxes, dev)
-		} else {
-			s.boxes[dev] = kept
+		if len(box) == 0 {
+			delete(s.boxes, recipient)
 		}
 	}
-	return purged
+	return removed
+}
+
+// PendingFor compte les messages en attente pour un appareil.
+func (s *MemoryStore) PendingFor(recipient string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.boxes[recipient])
 }
