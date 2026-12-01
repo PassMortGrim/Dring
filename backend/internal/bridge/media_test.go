@@ -1,11 +1,8 @@
 package bridge
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
-	"log/slog"
-	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -14,66 +11,34 @@ import (
 	"github.com/PassMortGrim/Dring/backend/internal/bridge/matrix"
 )
 
-// newTestApp monte un serveur de pont de test avec le middleware
-// d'authentification d'appareil (comme en production, le fetch
-// exige un jeton valide).
-func newTestApp(t *testing.T) (*fiber.App, *MemoryStore) {
+// postMedia construit une enveloppe JSON avec média éventuel.
+func postMedia(t *testing.T, app *fiber.App, env map[string]any) *http.Response {
 	t.Helper()
-	app := fiber.New()
-	app.Use(func(c *fiber.Ctx) error {
-		c.Locals("device_id", "dev-test")
-		return c.Next()
-	})
-	store := NewMemoryStore()
-	Register(app, store, "secret-test", discardLogger())
-	return app, store
-}
-
-func discardLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
-
-// postEnvelope envoie une enveloppe au pont de test.
-func postEnvelope(t *testing.T, app *fiber.App, body any) *http.Response {
-	t.Helper()
-	raw, err := json.Marshal(body)
+	raw, err := json.Marshal(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("POST", "/api/v1/bridge/envelopes", bytes.NewReader(raw))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Dring-Bridge-Secret", "secret-test")
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return resp
+	return postEnvelope(app, testSecret, string(raw))
 }
 
 func TestEnvelopesMediaRoundTrip(t *testing.T) {
-	app, _ := newTestApp(t)
-
-	// POST d'un média (photo de 4 octets "PNG!").
-	resp := postEnvelope(t, app, map[string]any{
-		"event_id": "$m1", "recipient_device_id": "dev-test",
-		"thread": "!room", "sender": "alice", "text": "une photo",
+	app := newTestApp(t, NewMemoryStore())
+	// Photo de 4 octets "PNG!" : []byte sérialisé en base64 "UE5H".
+	resp := postMedia(t, app, map[string]any{
+		"event_id": "$m1", "recipient_device_id": "dev-1",
+		"thread": "!salle:hs", "sender": "bene", "text": "une photo",
 		"media": map[string]any{"mime": "image/png", "name": "photo.png", "data": []byte("PNG!")},
 	})
 	if resp.StatusCode != 201 {
-		t.Fatalf("POST média : HTTP %d", resp.StatusCode)
+		t.Fatalf("dépôt média : %d, attendu 201", resp.StatusCode)
 	}
 
-	// GET : le média repart en base64 avec ses métadonnées.
-	get := httptest.NewRequest("GET", "/api/v1/bridge/messages", nil)
-	get.Header.Set("X-Dring-Bridge-Secret", "secret-test")
-	got, err := app.Test(get)
-	if err != nil || got.StatusCode != 200 {
-		t.Fatalf("GET messages : %v, HTTP %d", err, got.StatusCode)
-	}
+	req := httptest.NewRequest("GET", "/api/v1/bridge/messages", nil)
+	got, _ := app.Test(req)
+	raw, _ := io.ReadAll(got.Body)
 	var out struct {
 		Messages []struct {
 			EventID string `json:"event_id"`
-			Text    string `json:"text"`
 			Media   *struct {
 				Mime string `json:"mime"`
 				Name string `json:"name"`
@@ -82,46 +47,45 @@ func TestEnvelopesMediaRoundTrip(t *testing.T) {
 			} `json:"media"`
 		} `json:"messages"`
 	}
-	body, _ := io.ReadAll(got.Body)
-	if err := json.Unmarshal(body, &out); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("réponse : %s", raw)
 	}
 	if len(out.Messages) != 1 || out.Messages[0].Media == nil {
-		t.Fatalf("média absent de la boête : %s", body)
+		t.Fatalf("média absent : %s", raw)
 	}
 	m := out.Messages[0].Media
 	if m.Mime != "image/png" || m.Name != "photo.png" || m.Size != 4 || m.Data != "UE5H" {
-		t.Fatalf("média mal transmis : %+v", m)
+		t.Fatalf("média : %+v", m)
+	}
+}
+
+func TestEnvelopesMediaAloneAccepted(t *testing.T) {
+	app := newTestApp(t, NewMemoryStore())
+	// Média sans texte : accepté (note vocale par exemple).
+	resp := postMedia(t, app, map[string]any{
+		"event_id": "$m2", "recipient_device_id": "dev-1",
+		"media": map[string]any{"mime": "audio/ogg", "name": "v.ogg", "data": []byte("OggS")},
+	})
+	if resp.StatusCode != 201 {
+		t.Fatalf("média seul : %d, attendu 201", resp.StatusCode)
+	}
+	// Ni texte ni média : refusé.
+	resp2 := postMedia(t, app, map[string]any{
+		"event_id": "$m3", "recipient_device_id": "dev-1",
+	})
+	if resp2.StatusCode != 400 {
+		t.Fatalf("sans texte ni média : %d, attendu 400", resp2.StatusCode)
 	}
 }
 
 func TestEnvelopesMediaTooBig(t *testing.T) {
-	app, _ := newTestApp(t)
+	app := newTestApp(t, NewMemoryStore())
 	gros := make([]byte, matrix.MaxMediaBytes+1)
-	resp := postEnvelope(t, app, map[string]any{
-		"event_id": "$m2", "recipient_device_id": "dev-test",
+	resp := postMedia(t, app, map[string]any{
+		"event_id": "$m4", "recipient_device_id": "dev-1",
 		"media": map[string]any{"mime": "application/octet-stream", "name": "gros.bin", "data": gros},
 	})
 	if resp.StatusCode != 413 {
-		t.Fatalf("média trop gros : HTTP %d", resp.StatusCode)
-	}
-}
-
-func TestEnvelopesTextOrMediaRequired(t *testing.T) {
-	app, _ := newTestApp(t)
-	// Ni texte ni média : refusé.
-	resp := postEnvelope(t, app, map[string]any{
-		"event_id": "$m3", "recipient_device_id": "dev-test",
-	})
-	if resp.StatusCode != 400 {
-		t.Fatalf("sans texte ni média : HTTP %d", resp.StatusCode)
-	}
-	// Média seul (sans texte) : accepté.
-	resp2 := postEnvelope(t, app, map[string]any{
-		"event_id": "$m4", "recipient_device_id": "dev-test",
-		"media": map[string]any{"mime": "audio/ogg", "name": "v.ogg", "data": []byte("OggS")},
-	})
-	if resp2.StatusCode != 201 {
-		t.Fatalf("média seul : HTTP %d", resp2.StatusCode)
+		t.Fatalf("média trop gros : %d, attendu 413", resp.StatusCode)
 	}
 }
