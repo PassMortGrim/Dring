@@ -499,7 +499,7 @@ mod tests {
         let (alice, bob) = engine_pair();
         let data: Vec<u8> = (0..100_000usize).map(|i| (i % 251) as u8).collect();
         let sent = alice
-            .send_file(bob.identity(), "application/octet-stream", "donnees.bin", data.clone(), 1000)
+            .send_file(bob.identity(), "application/octet-stream".into(), "donnees.bin".into(), data.clone(), 1000)
             .unwrap();
         assert!(sent.chunks >= 3);
         for envelope in alice.transmissions_due(1000) {
