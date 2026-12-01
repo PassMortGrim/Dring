@@ -1044,9 +1044,9 @@ mod tests {
     fn group_full_and_duplicate() {
         let mut rng = OsRng;
         let (id0, kp0, _) = ident(1);
-        let (id1, kp1, _) = ident(2);
+        let (_, kp1, _) = ident(2);
         let (mut g, _) =
-            MlsGroup::new_group([7u8; 32], id0, 0, &[kp0, kp1], 2, &mut rng).unwrap();
+            MlsGroup::new_group([7u8; 32], id0, 0, &[kp0, kp1.clone()], 2, &mut rng).unwrap();
         assert!(matches!(g.add_member(kp1, &mut rng), Err(MlsError::DuplicateMember)));
         let (_, kp2, _) = ident(3);
         let (_, kp3, _) = ident(4);
