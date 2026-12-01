@@ -1,0 +1,112 @@
+[1m[92m    Checking[0m cfg-if v1.0.5
+[1m[92m    Checking[0m libc v0.2.191
+[1m[92m    Checking[0m typenum v1.20.1
+[1m[92m    Checking[0m subtle v2.6.1
+[1m[92m    Checking[0m cpufeatures v0.2.17
+[1m[92m    Checking[0m futures-sink v0.3.34
+[1m[92m    Checking[0m pin-project-lite v0.2.18
+[1m[92m    Checking[0m futures-core v0.3.34
+[1m[92m    Checking[0m zeroize v1.9.2
+[1m[92m    Checking[0m memchr v2.8.3
+[1m[92m    Checking[0m futures-channel v0.3.34
+[1m[92m    Checking[0m generic-array v0.14.7
+[1m[92m    Checking[0m futures-task v0.3.34
+[1m[92m    Checking[0m slab v0.4.12
+[1m[92m    Checking[0m futures-io v0.3.34
+[1m[92m    Checking[0m opaque-debug v0.3.1
+[1m[92m    Checking[0m futures-util v0.3.34
+[1m[92m    Checking[0m bytes v1.12.2
+[1m[92m    Checking[0m getrandom v0.2.17
+[1m[92m    Checking[0m rand_core v0.6.4
+[1m[92m    Checking[0m block-buffer v0.10.4
+[1m[92m    Checking[0m inout v0.1.4
+[1m[92m    Checking[0m mio v1.2.5
+[1m[92m    Checking[0m crypto-common v0.1.7
+[1m[92m    Checking[0m socket2 v0.6.5
+[1m[92m    Checking[0m digest v0.10.7
+[1m[92m    Checking[0m cipher v0.4.4
+[1m[92m    Checking[0m universal-hash v0.5.1
+[1m[92m    Checking[0m tokio v1.54.1
+[1m[92m    Checking[0m libdbus-sys v0.2.7
+[1m[92m    Checking[0m serde_core v1.0.229
+[1m[92m    Checking[0m thiserror v2.0.21
+[1m[92m    Checking[0m curve25519-dalek v4.1.3
+[1m[92m    Checking[0m polyval v0.6.2
+[1m[92m    Checking[0m aead v0.5.2
+[1m[92m    Checking[0m either v1.19.0
+[1m[92m    Checking[0m smallvec v1.16.6
+[1m[92m    Checking[0m scopeguard v1.2.0
+[1m[92m    Checking[0m xml v1.4.0
+[1m[92m    Checking[0m dbus v0.9.12
+[1m[92m    Checking[0m futures-executor v0.3.34
+[1m[92m    Checking[0m log v0.4.35
+[1m[92m    Checking[0m serde v1.0.229
+[1m[92m    Checking[0m futures v0.3.34
+[1m[92m    Checking[0m lock_api v0.4.14
+[1m[92m    Checking[0m parking_lot_core v0.9.12
+[1m[92m    Checking[0m itertools v0.14.0
+[1m[92m    Checking[0m serde-xml-rs v0.8.2
+[1m[92m    Checking[0m ghash v0.5.1
+[1m[92m    Checking[0m crossbeam-utils v0.8.23
+[1m[92m    Checking[0m chacha20 v0.9.1
+[1m[92m    Checking[0m aes v0.8.4
+[1m[92m    Checking[0m ctr v0.9.2
+[1m[92m    Checking[0m bluez-generated v0.4.0
+[1m[92m    Checking[0m poly1305 v0.8.0
+[1m[92m    Checking[0m sha2 v0.10.9
+[1m[92m    Checking[0m signature v2.2.0
+[1m[92m    Checking[0m uuid v1.29.3
+[1m[92m    Checking[0m tokio-util v0.7.20
+[1m[92m    Checking[0m dbus-tokio v0.7.6
+[1m[92m    Checking[0m once_cell v1.21.4
+[1m[92m    Checking[0m bitflags v2.13.2
+[1m[92m    Checking[0m hashbrown v0.14.5
+[1m[92m    Checking[0m tokio-stream v0.1.19
+[1m[92m    Checking[0m bluez-async v0.8.2
+[1m[92m    Checking[0m chacha20poly1305 v0.10.1
+[1m[92m    Checking[0m ed25519 v2.2.3
+[1m[92m    Checking[0m aes-gcm v0.10.3
+[1m[92m    Checking[0m zmij v1.0.23
+[1m[92m    Checking[0m blake2 v0.10.6
+[1m[92m    Checking[0m hmac v0.12.1
+[1m[92m    Checking[0m dashmap v6.2.1
+[1m[92m    Checking[0m itoa v1.0.19
+[1m[92m    Checking[0m static_assertions v1.1.0
+[1m[92m    Checking[0m snow v0.9.7
+[1m[92m    Checking[0m serde_json v1.0.154
+[1m[92m    Checking[0m thiserror v1.0.69
+[1m[92m    Checking[0m hkdf v0.12.4
+[1m[92m    Checking[0m ed25519-dalek v2.2.0
+[1m[92m    Checking[0m btleplug v0.11.8
+[1m[92m    Checking[0m x25519-dalek v2.0.1
+[1m[92m    Checking[0m dring-core v0.1.0 (/home/runner/work/Dring/Dring/core)
+[1m[91merror[0m[1m: empty line after doc comment[0m
+  [1m[94m--> [0msrc/mls_group.rs:54:1
+   [1m[94m|[0m
+[1m[94m54[0m [1m[94m|[0m [1m[91m/[0m /// Erreurs de haut niveau réutilisées depuis [crate::mls::MlsError].
+[1m[94m55[0m [1m[94m|[0m [1m[91m|[0m
+   [1m[94m|[0m [1m[91m|_^[0m
+[1m[94m...[0m
+[1m[94m58[0m [1m[94m|[0m   pub struct KeyPackage {
+   [1m[94m|[0m   [1m[94m---------------------[0m [1m[94mthe comment documents this struct[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mhelp[0m: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#empty_line_after_doc_comments
+   [1m[94m= [0m[1mnote[0m: `-D clippy::empty-line-after-doc-comments` implied by `-D warnings`
+   [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::empty_line_after_doc_comments)]`
+   [1m[94m= [0m[1mhelp[0m: if the empty line is unintentional, remove it
+[1m[96mhelp[0m: if the documentation should include the empty line include it in the comment
+   [1m[94m|[0m
+[1m[94m55[0m [1m[94m| [0m[92m///[0m
+   [1m[94m|[0m
+
+[1m[91merror[0m[1m: manually reimplementing `div_ceil`[0m
+   [1m[94m--> [0msrc/mls_group.rs:775:9
+    [1m[94m|[0m
+[1m[94m775[0m [1m[94m|[0m         (self.tree.len() + 1) / 2
+    [1m[94m|[0m         [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mhelp: consider using `.div_ceil()`: `self.tree.len().div_ceil(2)`[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mhelp[0m: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_div_ceil
+    [1m[94m= [0m[1mnote[0m: `-D clippy::manual-div-ceil` implied by `-D warnings`
+    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::manual_div_ceil)]`
+
+[1m[91merror[0m: could not compile `dring-core` (lib) due to 2 previous errors
