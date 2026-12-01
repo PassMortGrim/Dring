@@ -34,7 +34,7 @@ Cinq exigences non négociables :
 | Critère | Statut | Implémentation |
 |---|---|---|
 | Fonctionner sans Internet | 🚧 cible V2 | libp2p sur LAN (mDNS), Wi-Fi Direct, Bluetooth LE, relais LoRa Meshtastic, store-and-forward |
-| Interopérabilité forte | 🚧 cible V1/V2 | pont Matrix (SDK Rust), passerelle Meshtastic, MLS (RFC 9420) à l'étude, enveloppes documentées |
+| Interopérabilité forte | 🚧 v0 en cours | pont Matrix v0 livré (texte, pont non chiffré, docs/interop-matrix.md), SDK Rust Matrix, passerelle Meshtastic, MLS (RFC 9420) à l'étude, enveloppes documentées |
 | Sécurité et chiffrement fort | ✅ conception | Ed25519, X25519, AES-256-GCM, SHA-256/HMAC, Double Ratchet (libsignal), bibliothèques auditées uniquement |
 | Anonymat (Tor) | 🚧 cible V1 | transport Tor via arti, onion services v3 pour les serveurs, identité pseudonyme optionnelle |
 | Asynchrone | ✅ conception | boîtes aux lettres chiffrées, files NATS JetStream, synchronisation différée multi-appareils |
@@ -127,7 +127,7 @@ L'E2EE est **obligatoire et non désactivable** : il n'existe aucun mode sans ch
 
 ### 🕊️ Interopérabilité
 
-- **Matrix** : pont vers l'écosystème Matrix/Element via le SDK Rust Matrix (réutilisation du SDK plutôt que réimplémentation du protocole).
+- **Matrix** : pont v0 livré, client minimal de l'API client-serveur (whoami/join/send/sync) sans dépendance : texte mappé vers m.room.message, identité Dring dans dev.dring.sender/thread, écho filtré, envois idempotents (backend/internal/bridge/matrix, cmd/dring-matrix-bridge, docs/interop-matrix.md) ; SDK Rust Matrix visé pour un pont E2EE complet.
 - **libp2p** : interopérabilité avec l'écosystème libp2p pour la couche P2P.
 - **Meshtastic** : passerelle LoRa vers les réseaux maillés existants.
 - **MLS (IETF RFC 9420)** : à l'étude pour les grands groupes chiffrés.
@@ -281,7 +281,7 @@ Five non-negotiable requirements:
 | Criterion | Status | Implementation |
 |---|---|---|
 | Works without the Internet | 🚧 V2 target | libp2p over LAN (mDNS), Wi-Fi Direct, Bluetooth LE, Meshtastic LoRa relay, store-and-forward |
-| Strong interoperability | 🚧 V1/V2 target | Matrix bridge (Rust SDK), Meshtastic gateway, MLS (RFC 9420) under study, documented envelopes |
+| Strong interoperability | 🚧 v0 in progress | Matrix bridge v0 shipped (text, unencrypted bridge, docs/interop-matrix.md), Rust Matrix SDK, Meshtastic gateway, MLS (RFC 9420) under study, documented envelopes |
 | Strong security and encryption | ✅ design | Ed25519, X25519, AES-256-GCM, SHA-256/HMAC, Double Ratchet (libsignal), audited libraries only |
 | Anonymity (Tor) | 🚧 V1 target | Tor transport via arti, onion services v3 for servers, optional pseudonymous identity |
 | Asynchronous | ✅ design | encrypted mailboxes, NATS JetStream queues, deferred multi-device sync |
@@ -374,7 +374,7 @@ E2EE is **mandatory and cannot be disabled**: there is no clear-text mode, on ei
 
 ### 🕊️ Interoperability
 
-- **Matrix**: bridge to the Matrix/Element ecosystem via the Rust Matrix SDK (reuse the SDK rather than re-implementing the protocol).
+- **Matrix**: v0 bridge shipped, dependency-free minimal client-server API client (whoami/join/send/sync): text mapped to m.room.message, Dring identity in dev.dring.sender/thread, echo filtered, idempotent sends (backend/internal/bridge/matrix, cmd/dring-matrix-bridge, docs/interop-matrix.md); Rust Matrix SDK targeted for a full E2EE bridge.
 - **libp2p**: interoperability with the libp2p ecosystem for the P2P layer.
 - **Meshtastic**: LoRa gateway to existing mesh networks.
 - **MLS (IETF RFC 9420)**: under study for large encrypted groups.
