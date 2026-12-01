@@ -20,6 +20,14 @@
     text: string;
     /** Identifiant de groupe si le message appartient à un groupe. */
     group?: string;
+    /** Identifiant de transfert si pièce jointe (fichier/note vocale). */
+    transferId?: string;
+    /** Type d'entrée : texte (défaut), fichier ou note vocale. */
+    kind?: 'text' | 'file' | 'voice';
+    name?: string;
+    mime?: string;
+    /** Contenu en data URL (persistable). */
+    dataUrl?: string;
   }
 
   interface SavedContact {
@@ -50,6 +58,10 @@
   let groups: GroupInfo[] = [];
   let groupName = '';
   let groupMembers: string[] = [];
+  let fileInput: HTMLInputElement | null = null;
+  let recording = false;
+  let mediaRecorder: MediaRecorder | null = null;
+  let recordChunks: Blob[] = [];
   let contactError = '';
   let contactIdentity = '';
   let contactDh = '';
@@ -181,6 +193,65 @@
     }
   }
 
+  /** Envoi d'un fichier : découpage en chunks E2EE par le moteur. */
+  async function sendFile(file: File) {
+    if (!bridge?.sendFile || !engine || !activeContact) return;
+    contactError = '';
+    try {
+      const mime = file.type || 'application/octet-stream';
+      // Data URL : persistable dans l'historique (IndexedDB).
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error ?? new Error('lecture impossible'));
+        reader.readAsDataURL(file);
+      });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = bridge.sendFile(engine, activeContact, mime, file.name, bytes);
+      history = [
+        ...history,
+        { id: Date.now(), sender: myIdentity, peer: activeContact, text: '', kind: 'file', transferId: result.transferId, name: file.name, mime, dataUrl },
+      ].slice(-HISTORY_LIMIT);
+      void kvSet('history', history);
+      setTimeout(refresh, 800);
+      void syncRelay();
+      void syncP2p();
+      void syncBle();
+    } catch (e) {
+      contactError = 'Fichier impossible : ' + (e as Error).message;
+    }
+  }
+
+  /** Note vocale : MediaRecorder, puis envoi comme fichier audio. */
+  async function toggleRecord() {
+    if (recording) {
+      mediaRecorder?.stop();
+      return;
+    }
+    if (!bridge?.sendFile || !engine || !activeContact) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordChunks = [];
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordChunks.push(event.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        recording = false;
+        const mime = (recorder.mimeType || 'audio/webm').split(';')[0];
+        const blob = new Blob(recordChunks, { type: mime });
+        const file = new File([blob], 'note-vocale-' + Date.now() + '.webm', { type: mime });
+        await sendFile(file);
+      };
+      mediaRecorder = recorder;
+      recorder.start();
+      recording = true;
+    } catch (e) {
+      contactError = 'Micro inaccessible : ' + (e as Error).message;
+    }
+  }
+
   function mergePending() {
     if (!bridge || !engine) return;
     const known = new Set(history.map((m) => m.sender + ':' + m.id));
@@ -217,6 +288,25 @@
             ? { id: m.id, sender: m.sender, peer: 'g:' + m.group.groupId, group: m.group.groupId, text: m.text }
             : { id: m.id, sender: m.sender, peer: m.sender, text: m.text }
       );
+    }
+    // Fichiers complets (chunks E2EE réassemblés par le moteur) : une
+    // seule prise, convertis en data URL persistable.
+    if (bridge.takeFiles && engine) {
+      for (const file of bridge.takeFiles(engine)) {
+        if (history.some((h) => h.transferId === file.id)) continue;
+        const kind = file.mime.startsWith('audio/') ? 'voice' : 'file';
+        fresh.push({
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          sender: file.sender,
+          peer: file.sender,
+          text: '',
+          kind,
+          transferId: file.id,
+          name: file.name,
+          mime: file.mime,
+          dataUrl: 'data:' + file.mime + ';base64,' + file.data,
+        });
+      }
     }
     if (fresh.length > 0) {
       history = [...history, ...fresh].slice(-HISTORY_LIMIT);
@@ -925,11 +1015,41 @@
       <div class="messages">
         {#each thread as m (m.sender + ':' + m.id)}
           <div class="bubble" class:out={m.sender === myIdentity}>
-            <p>{m.text}</p>
+            {#if m.kind === 'voice' && m.dataUrl}
+              <p class="attachment-title">🎙 {m.name ?? 'Note vocale'}</p>
+              <audio controls preload="metadata" src={m.dataUrl}></audio>
+            {:else if m.kind === 'file' && m.dataUrl}
+              <a class="attachment" href={m.dataUrl} download={m.name ?? 'fichier'}>
+                📎 {m.name ?? 'Fichier'}
+              </a>
+            {:else}
+              <p>{m.text}</p>
+            {/if}
           </div>
         {/each}
       </div>
       <form class="composer" on:submit|preventDefault={send}>
+        {#if bridge?.sendFile && activeContact}
+          <input
+            type="file"
+            hidden
+            bind:this={fileInput}
+            on:change={(e) => {
+              const f = e.currentTarget.files?.[0];
+              if (f) void sendFile(f);
+              e.currentTarget.value = '';
+            }}
+          />
+          <button type="button" title="Envoyer un fichier (chiffré)" on:click={() => fileInput?.click()}>📎</button>
+          <button
+            type="button"
+            class:recording={recording}
+            title={recording ? 'Arrêter et envoyer la note vocale' : 'Enregistrer une note vocale'}
+            on:click={() => void toggleRecord()}
+          >
+            {recording ? '⏹' : '🎙'}
+          </button>
+        {/if}
         <input
           bind:value={draft}
           placeholder={relayStatus === 'connected'

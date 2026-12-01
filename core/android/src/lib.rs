@@ -142,6 +142,23 @@ pub struct GroupSummary {
     pub members: Vec<String>,
 }
 
+/// Fichier envoyé : identifiant de transfert + nombre de chunks.
+#[derive(uniffi::Record)]
+pub struct FileSent {
+    pub transfer_id: String,
+    pub chunks: u32,
+}
+
+/// Fichier complet reçu (une seule prise ; données brutes).
+#[derive(uniffi::Record)]
+pub struct FileReceived {
+    pub transfer_id: String,
+    pub sender: String,
+    pub mime: String,
+    pub name: String,
+    pub data: Vec<u8>,
+}
+
 /// Moteur Dring (identité, sessions X3DH/Double Ratchet, groupes),
 /// utilisable depuis n'importe quel thread Kotlin.
 #[derive(uniffi::Object)]
@@ -311,6 +328,42 @@ impl DringEngine {
         Ok(())
     }
 
+    /// Envoie un fichier en chunks E2EE pairwise (max 8 Mio, 48 Kio
+    /// par chunk) ; les enveloppes partent via transmissions_due.
+    pub fn send_file(&self, peer: String, mime: String, name: String, data: Vec<u8>, now: u64) -> Result<FileSent> {
+        let peer = unhex32(&peer)?;
+        let sent = self
+            .lock()
+            .send_file(&peer, &mime, &name, &data, now)
+            .map_err(|err| DringError::Engine(err.to_string()))?;
+        Ok(FileSent { transfer_id: hex(&sent.transfer_id), chunks: sent.chunks as u32 })
+    }
+
+    /// Note vocale : audio ogg/opus, durée normalisée dans le nom.
+    pub fn send_voice_note(&self, peer: String, audio: Vec<u8>, duration_ms: u32, now: u64) -> Result<FileSent> {
+        let peer = unhex32(&peer)?;
+        let sent = self
+            .lock()
+            .send_voice_note(&peer, &audio, duration_ms, now)
+            .map_err(|err| DringError::Engine(err.to_string()))?;
+        Ok(FileSent { transfer_id: hex(&sent.transfer_id), chunks: sent.chunks as u32 })
+    }
+
+    /// Fichiers complets reçus (une seule prise).
+    pub fn take_files(&self) -> Vec<FileReceived> {
+        self.lock()
+            .take_completed_files()
+            .into_iter()
+            .map(|file| FileReceived {
+                transfer_id: hex(&file.transfer_id),
+                sender: hex(&file.sender),
+                mime: file.mime,
+                name: file.name,
+                data: file.data,
+            })
+            .collect()
+    }
+
     /// Groupes connus, triés par nom.
     pub fn groups(&self) -> Vec<GroupSummary> {
         self.lock()
@@ -439,6 +492,41 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].text, "après restauration");
         assert_eq!(pending[0].group.as_ref().unwrap().name, "voisins");
+    }
+
+    #[test]
+    fn file_roundtrip_between_engines() {
+        let (alice, bob) = engine_pair();
+        let data: Vec<u8> = (0..100_000usize).map(|i| (i % 251) as u8).collect();
+        let sent = alice
+            .send_file(bob.identity(), "application/octet-stream", "donnees.bin", data.clone(), 1000)
+            .unwrap();
+        assert!(sent.chunks >= 3);
+        for envelope in alice.transmissions_due(1000) {
+            bob.receive(envelope, 1000).unwrap();
+        }
+        let done = bob.take_files();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].name, "donnees.bin");
+        assert_eq!(done[0].mime, "application/octet-stream");
+        assert_eq!(done[0].sender, alice.identity());
+        assert_eq!(done[0].data, data);
+        assert!(bob.take_files().is_empty());
+    }
+
+    #[test]
+    fn voice_note_roundtrip_between_engines() {
+        let (alice, bob) = engine_pair();
+        let ogg: Vec<u8> = (0..50_000usize).map(|i| (i % 7) as u8).collect();
+        alice.send_voice_note(bob.identity(), ogg.clone(), 4200, 1000).unwrap();
+        for envelope in alice.transmissions_due(1000) {
+            bob.receive(envelope, 1000).unwrap();
+        }
+        let done = bob.take_files();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].mime, "audio/ogg");
+        assert!(done[0].name.contains("4200ms"));
+        assert_eq!(done[0].data, ogg);
     }
 
     #[test]

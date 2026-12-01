@@ -58,6 +58,24 @@ fn now_secs() -> u64 {
     (js_sys::Date::now() / 1000.0) as u64
 }
 
+const B64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Base64 standard avec padding (encodage seul : le client web décode).
+fn b64(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(B64_ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { B64_ALPHABET[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { B64_ALPHABET[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
 /// Bundle public sérialisé (X3DH complet : Signed PreKey + One-Time PreKey).
 fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
     json!({
@@ -348,6 +366,47 @@ pub fn engine_send_group(handle: u32, group_id: String, text: String, now: Optio
             .map_err(|err| JsError::new(&err.to_string()))?;
         let hexes: Vec<String> = envelopes.iter().map(|envelope| hex(&envelope.to_bytes())).collect();
         Ok(json!(hexes).to_string())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Fichiers et notes vocales : chunks E2EE pairwise (cf. engine/files.rs).
+// ---------------------------------------------------------------------------
+
+/// Envoie un fichier en chunks chiffrés (max 8 Mio, 48 Kio par chunk) ;
+/// renvoie { transferId, chunks }. `bytes` est un Uint8Array. Les
+/// enveloppes partent via engine_transmissions_due.
+#[wasm_bindgen]
+pub fn engine_send_file(handle: u32, peer: String, mime: String, name: String, bytes: Vec<u8>, now: Option<u64>) -> Result<String, JsError> {
+    let peer = unhex32(&peer)?;
+    let now = now.unwrap_or_else(now_secs);
+    with_engine(handle, |e| {
+        let sent = e
+            .send_file(&peer, &mime, &name, &bytes, now)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(json!({ "transferId": hex(&sent.transfer_id), "chunks": sent.chunks }).to_string())
+    })
+}
+
+/// Fichiers complets reçus (une seule prise) : [{ id, sender, mime, name,
+/// data }] — `data` en base64, à convertir en Blob/data URL côté client.
+#[wasm_bindgen]
+pub fn engine_take_files(handle: u32) -> Result<String, JsError> {
+    with_engine(handle, |e| {
+        let list: Vec<_> = e
+            .take_completed_files()
+            .into_iter()
+            .map(|file| {
+                json!({
+                    "id": hex(&file.transfer_id),
+                    "sender": hex(&file.sender),
+                    "mime": file.mime,
+                    "name": file.name,
+                    "data": b64(&file.data),
+                })
+            })
+            .collect();
+        Ok(json!(list).to_string())
     })
 }
 

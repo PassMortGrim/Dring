@@ -36,6 +36,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+pub mod files;
 pub mod groups;
 
 use groups::{Group, GROUP_TAG};
@@ -72,6 +73,10 @@ pub enum EngineError {
     UnknownGroup,
     #[error("message de groupe déjà reçu")]
     Duplicate,
+    #[error("fichier trop grand (max {max} octets)")]
+    FileTooLarge { max: usize },
+    #[error("trop de transferts de fichiers en cours")]
+    AttachmentOverflow,
 }
 
 /// Bundle public d'identité, à partager par QR code ou lien d'invitation.
@@ -185,6 +190,10 @@ pub struct DringEngine {
     groups: HashMap<[u8; 32], Group>,
     /// Déduplication des messages de groupe : (groupe, expéditeur, seq).
     group_seen: HashSet<([u8; 32], [u8; 32], u64)>,
+    /// Fichiers en cours de réception (chunks E2EE à réassembler).
+    incoming_files: HashMap<([u8; 32], [u8; 8]), files::IncomingFile>,
+    /// Fichiers complets à consommer par le client (prise unique).
+    completed_files: Vec<files::CompletedFile>,
     outbox: Outbox,
     mailbox: Mailbox,
     next_id: u64,
@@ -248,6 +257,8 @@ impl DringEngine {
             sessions: HashMap::new(),
             groups: HashMap::new(),
             group_seen: HashSet::new(),
+            incoming_files: HashMap::new(),
+            completed_files: Vec::new(),
             outbox: Outbox::default(),
             mailbox: Mailbox::new(),
             next_id,
@@ -506,6 +517,13 @@ impl DringEngine {
             group.name = view.name;
             group.members = view.members;
         }
+
+        // Fichier en chunks (E2EE pairwise) : réassemblage dédié, sans
+        // passage dans la boîte de réception de texte.
+        if plaintext.first() == Some(&files::ATTACHMENT_TAG) {
+            self.handle_file_chunk(sender, &plaintext, now)?;
+            return Ok(());
+        }
         // En local, le champ ciphertext porte le message déchiffré :
         // la protection au repos est assurée par SQLCipher (stockage chiffré).
         let local = Envelope {
@@ -520,6 +538,125 @@ impl DringEngine {
             .insert(local, now)
             .map_err(|_| EngineError::Malformed)?;
         Ok(())
+    }
+
+    // -------------------------------------------------------------------
+    // Fichiers et notes vocales : chunks E2EE pairwise (cf. files.rs).
+    // -------------------------------------------------------------------
+
+    /// Envoie un fichier en chunks chiffrés (session Double Ratchet
+    /// existante, X3DH à la première session). Chaque chunk part comme
+    /// une enveloppe opaque de plus ; l'ordre d'arrivée est sans
+    /// importance pour le réassemblage (métadonnées répétées sur chaque
+    /// chunk). Renvoie l'identifiant de transfert et le nombre de chunks.
+    pub fn send_file(&mut self, to: &[u8; 32], mime: &str, name: &str, bytes: &[u8], now: u64) -> Result<files::SentFile, EngineError> {
+        if bytes.len() > files::MAX_FILE_BYTES {
+            return Err(EngineError::FileTooLarge { max: files::MAX_FILE_BYTES });
+        }
+        if mime.len() > files::META_MAX || name.is_empty() || name.len() > files::META_MAX {
+            return Err(EngineError::Malformed);
+        }
+        let transfer_id = self.random_transfer_id();
+        let total = files::chunk_count(bytes.len()) as u16;
+        for (seq, data) in files::split_chunks(bytes).into_iter().enumerate() {
+            let payload = files::encode_chunk(&files::ChunkMeta {
+                transfer_id,
+                total,
+                seq: seq as u16,
+                mime: mime.to_string(),
+                name: name.to_string(),
+                data,
+            });
+            self.encrypt_to(to, &payload, now)?;
+        }
+        Ok(files::SentFile { transfer_id, chunks: total as usize })
+    }
+
+    /// Note vocale : audio ogg/opus, durée normalisée dans le nom ; le
+    /// rendu (lecteur audio) reste un choix du client.
+    pub fn send_voice_note(&mut self, to: &[u8; 32], audio: &[u8], duration_ms: u32, now: u64) -> Result<files::SentFile, EngineError> {
+        let name = format!("note-vocale-{}ms-{}.ogg", duration_ms, now);
+        self.send_file(to, "audio/ogg", &name, audio, now)
+    }
+
+    /// Progression des fichiers en cours de réception.
+    pub fn incoming_files(&self) -> Vec<files::FileProgress> {
+        let mut out: Vec<files::FileProgress> = self
+            .incoming_files
+            .iter()
+            .map(|((sender, _), file)| files::FileProgress {
+                transfer_id: file.transfer_id,
+                sender: *sender,
+                mime: file.mime.clone(),
+                name: file.name.clone(),
+                received: file.chunks.len(),
+                total: file.total,
+            })
+            .collect();
+        out.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
+    /// Fichiers complets reçus, prêts à afficher (prise unique : l'appel
+    /// les retire du moteur ; le client les persiste s'il le souhaite).
+    pub fn take_completed_files(&mut self) -> Vec<files::CompletedFile> {
+        std::mem::take(&mut self.completed_files)
+    }
+
+    /// Réception d'un chunk de fichier en clair (post-ratchet) : dédup
+    /// (transfert, seq) idempotent, stockage et réassemblage à complétion.
+    fn handle_file_chunk(&mut self, sender: [u8; 32], payload: &[u8], now: u64) -> Result<(), EngineError> {
+        let chunk = files::decode_chunk(payload)?;
+        let key = (sender, chunk.transfer_id);
+        if !self.incoming_files.contains_key(&key) {
+            if self.incoming_files.len() >= files::MAX_INCOMING {
+                return Err(EngineError::AttachmentOverflow);
+            }
+            self.incoming_files.insert(
+                key,
+                files::IncomingFile {
+                    transfer_id: chunk.transfer_id,
+                    mime: chunk.mime.clone(),
+                    name: chunk.name.clone(),
+                    total: chunk.total,
+                    chunks: std::collections::BTreeMap::new(),
+                    updated_at: now,
+                },
+            );
+        }
+        {
+            let entry = self.incoming_files.get_mut(&key).expect("entrée insérée");
+            if entry.chunks.contains_key(&chunk.seq) {
+                return Ok(()); // retransmission : ignorée (idempotent)
+            }
+            entry.chunks.insert(chunk.seq, chunk.data);
+            entry.updated_at = now;
+        }
+        let complete = self
+            .incoming_files
+            .get(&key)
+            .map(|file| file.is_complete())
+            .unwrap_or(false);
+        if complete {
+            let file = self.incoming_files.remove(&key).expect("entrée présente");
+            self.completed_files.push(files::CompletedFile {
+                transfer_id: file.transfer_id,
+                sender,
+                mime: file.mime,
+                name: file.name,
+                data: file.assemble(),
+                received_at: now,
+            });
+        }
+        Ok(())
+    }
+
+    /// Identifiant de transfert aléatoire (8 octets).
+    fn random_transfer_id(&self) -> [u8; 8] {
+        use rand_core::RngCore;
+        let mut id = [0u8; 8];
+        rand_core::OsRng.fill_bytes(&mut id);
+        id
     }
 
     /// Groupes connus, triés par nom : (id, nom, membres).

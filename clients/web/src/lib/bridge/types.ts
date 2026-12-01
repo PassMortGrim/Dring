@@ -33,6 +33,25 @@ export interface GroupInfo {
   members: string[];
 }
 
+/** Résultat d'un envoi de fichier (chunks E2EE pairwise). */
+export interface FileSentJson {
+  /** Identifiant de transfert (hex). */
+  transferId: string;
+  /** Nombre de chunks émis (une enveloppe par chunk). */
+  chunks: number;
+}
+
+/** Fichier complet reçu, réassemblé par le moteur. */
+export interface FileReceivedJson {
+  /** Identifiant de transfert (hex). */
+  id: string;
+  sender: string;
+  mime: string;
+  name: string;
+  /** Contenu en base64. */
+  data: string;
+}
+
 export interface IdentityBundleJson {
   identity: string;
   dhStatic: string;
@@ -86,6 +105,10 @@ export interface DringBridge {
   groups?(handle: EngineHandle): GroupInfo[];
   /** Chiffre un message de groupe pour chaque membre (fan-out pairwise). */
   sendGroup?(handle: EngineHandle, groupId: string, text: string): string[];
+  /** Envoie un fichier en chunks E2EE pairwise (max 8 Mio). */
+  sendFile?(handle: EngineHandle, peer: string, mime: string, name: string, data: Uint8Array): FileSentJson;
+  /** Fichiers complets reçus (une seule prise). */
+  takeFiles?(handle: EngineHandle): FileReceivedJson[];
   /** Secrets de clés à persister (IndexedDB) ; null en mode démo. */
   engineSecrets?(handle: EngineHandle): EngineSecrets | null;
   /** Restaure un moteur depuis des clés persistées ; null si indisponible. */
