@@ -158,7 +158,7 @@ fn labeled_extract(salt: &[u8], label: &str, ikm: &[u8]) -> [u8; 32] {
     labeled.extend_from_slice(label.as_bytes());
     labeled.extend_from_slice(ikm);
     let mut ex = HkdfExtract::<Sha256>::new(Some(salt));
-    ex.input(&labeled);
+    ex.input_ikm(&labeled);
     let (prk, _) = ex.finalize();
     prk.into()
 }
