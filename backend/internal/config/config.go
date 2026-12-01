@@ -20,7 +20,10 @@ type Config struct {
 	// Clé statique Noise X25519 du relais (hex 64). Persistée, elle permet
 	// l'épinglage côté client ; vide = clé éphémère par démarrage.
 	RelayNoiseSecret string
-	LogLevel         string
+	// Secret partagé du pont Matrix (webhook d'entrée du pont) ;
+	// vide : le pont est désactivé côté serveur.
+	BridgeSecret string
+	LogLevel     string
 }
 
 func env(key, fallback string) string {
@@ -40,6 +43,7 @@ func Load() Config {
 		MaxEnvelopeSize: 256 * 1024,
 		RelayStore:      env("DRING_RELAY_STORE", "postgres"),
 		RelayNoiseSecret: env("DRING_RELAY_NOISE_SECRET", ""),
+		BridgeSecret:     env("DRING_BRIDGE_SECRET", ""),
 		LogLevel:        env("DRING_LOG_LEVEL", "info"),
 	}
 }
