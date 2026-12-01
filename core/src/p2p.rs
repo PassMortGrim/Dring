@@ -244,8 +244,10 @@ pub mod swarm {
         use super::*;
         use libp2p::PeerId;
 
-        #[test]
-        fn peer_id_stable_from_seed() {
+        // mDNS crée un socket netlink qui exige un contexte Tokio : les
+        // tests swarm tournent donc dans un runtime tokio.
+        #[tokio::test]
+        async fn peer_id_stable_from_seed() {
             // Même graine -> même PeerId : l'identité libp2p est dérivée
             // de l'identité du moteur, pas générée au hasard.
             let expected =
@@ -260,16 +262,16 @@ pub mod swarm {
             assert_ne!(*other.local_peer_id(), expected);
         }
 
-        #[test]
-        fn subscribe_ok() {
+        #[tokio::test]
+        async fn subscribe_ok() {
             let mut swarm =
                 build_swarm(keypair_from_seed([9u8; 32]).expect("keypair")).expect("swarm");
             let ok = subscribe(&mut swarm, "fil-test").expect("abonnement");
             assert!(ok);
         }
 
-        #[test]
-        fn dial_rejects_bad_addr() {
+        #[tokio::test]
+        async fn dial_rejects_bad_addr() {
             let mut swarm =
                 build_swarm(keypair_from_seed([10u8; 32]).expect("keypair")).expect("swarm");
             // Une multiaddr invalide est rejetée avant tout dial réseau.
