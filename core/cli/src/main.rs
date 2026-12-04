@@ -9,8 +9,12 @@
 //! dring-p2p --seed bob --port 4002 --export-bundle bob.json --contact alice.json
 //! ```
 //!
-//! Les bundles s'échangent par fichiers AVANT de discuter : pas
-//! d'inconnus par défaut, c'est une propriété de sécurité du moteur.
+//! Les bundles s'échangent par fichiers, instances en marche :
+//! `/export alice.json` puis, chez le pair, `/contact alice.json`
+//! (et réciproquement). Pas d'inconnus par défaut, c'est une
+//! propriété de sécurité du moteur. Les prekeys (SPK/OPK) sont
+//! régénérées à chaque lancement : un bundle copié avant un
+//! redémarrage est périmé.
 //! Chaque ligne tapée est chiffrée par le moteur (X3DH + Double
 //! Ratchet, wire SessionRequest 0x01 / Data 0x02), transportée dans
 //! l'enveloppe P2P 0x30 par gossip, déchiffrée et affichée chez le
@@ -203,6 +207,28 @@ fn derive(seed: &str, usage: &str) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// Ajoute un contact depuis un fichier bundle (démarrage ou /contact).
+fn ajouter_contact(
+    engine: &mut DringEngine,
+    etat: &mut Etat,
+    path: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bj: BundleJson = serde_json::from_slice(&std::fs::read(path)?)?;
+    let bundle = bj.to_bundle()?;
+    let id_hex = hex(&bundle.identity);
+    if etat.contacts.iter().any(|f| f.bundle.identity == id_hex) {
+        eprintln!("contact déjà connu : {id_hex}");
+        return Ok(());
+    }
+    engine.add_contact(bundle)?;
+    etat.contacts.push(ContactFiche {
+        bundle: bj,
+        session: false,
+    });
+    eprintln!("contact ajouté : {id_hex}");
+    Ok(())
+}
+
 /// Décode une publication gossip : enveloppe P2P 0x30 -> Envelope
 /// moteur -> déchiffrement -> affichage des nouveaux messages.
 fn traiter_recu(
@@ -279,26 +305,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Nouveaux contacts (fichiers bundle fournis en argument).
     for path in &opts.contacts {
-        let bj: BundleJson = serde_json::from_slice(&std::fs::read(path)?)?;
-        let bundle = bj.to_bundle()?;
-        let id_hex = hex(&bundle.identity);
-        if etat
-            .contacts
-            .iter()
-            .any(|f| f.bundle.identity == id_hex)
-        {
-            eprintln!("contact déjà connu : {id_hex}");
-            continue;
-        }
-        match engine.add_contact(bundle) {
-            Ok(_) => {
-                eprintln!("contact ajouté : {id_hex}");
-                etat.contacts.push(ContactFiche {
-                    bundle: bj,
-                    session: false,
-                });
-            }
-            Err(e) => eprintln!("ajout refusé pour {id_hex} : {e}"),
+        if let Err(e) = ajouter_contact(&mut engine, &mut etat, path) {
+            eprintln!("ajout refusé ({path}) : {e}");
         }
     }
     // Contacts déjà connus : rechargés dans le moteur neuf. L'OPK
@@ -378,7 +386,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             line = stdin.next_line() => {
                 match line? {
                     Some(text) => {
-                        if text.trim().is_empty() {
+                        let t = text.trim();
+                        if t.is_empty() {
+                            continue;
+                        }
+                        // Commandes locales : les prekeys (SPK/OPK) sont
+                        // régénérées à chaque lancement, les bundles
+                        // s'échangent donc instances en marche.
+                        if let Some(rest) = t.strip_prefix("/export ") {
+                            let path = rest.trim();
+                            match serde_json::to_string_pretty(&BundleJson::from_bundle(
+                                &engine.bundle(),
+                            )) {
+                                Ok(json) => match std::fs::write(path, json) {
+                                    Ok(()) => eprintln!("bundle exporté : {path}"),
+                                    Err(e) => eprintln!("écriture impossible : {e}"),
+                                },
+                                Err(e) => eprintln!("sérialisation impossible : {e}"),
+                            }
+                            continue;
+                        }
+                        if let Some(rest) = t.strip_prefix("/contact ") {
+                            if let Err(e) = ajouter_contact(&mut engine, &mut etat, rest.trim()) {
+                                eprintln!("ajout refusé : {e}");
+                            }
+                            if let Err(e) = save_etat(&state_path, &etat) {
+                                eprintln!("sauvegarde impossible : {e}");
+                            }
                             continue;
                         }
                         let now = maintenant();

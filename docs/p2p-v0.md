@@ -51,10 +51,12 @@ désormais s'intégrer à libp2p, sans jamais en dépendre par défaut.
 P2P (feature libp2p requise, donc hors WASM et mobiles) :
 
 ```text
-# Alice (terminal 1)
-dring-p2p --seed alice --port 4001 --export-bundle alice.json --contact bob.json
-# Bob (terminal 2, autre PC du LAN possible)
-dring-p2p --seed bob --port 4002 --export-bundle bob.json --contact alice.json
+# Alice (terminal 1) et Bob (terminal 2, autre PC du LAN possible)
+dring-p2p --seed alice --port 4001
+dring-p2p --seed bob --port 4002
+# Puis, instances en marche (les fichiers restent sur chaque machine) :
+/export alice.json     # chez Alice ; /export bob.json chez Bob
+/contact bob.json      # chez Alice ; /contact alice.json chez Bob
 ```
 
 Les bundles s'échangent par fichiers AVANT de discuter (pas
@@ -65,7 +67,10 @@ SessionRequest 0x01 / Data 0x02), transportée dans l'enveloppe P2P
 moteur est dérivée de --seed (stable d'un lancement à l'autre) ; le
 registre des contacts persiste dans dring-p2p-<seed>.state.json
 (l'OPK consommée y est retirée dès la première session, les ratchets
-vivent en mémoire).
+vivent en mémoire). Les prekeys (SPK/OPK) étant régénérées à chaque
+lancement, les bundles s'échangent instances en marche (commandes
+/export et /contact) : un bundle copié avant un redémarrage est
+périmé.
 `--horodatage` préfixe l'affichage d'une heure UTC. Options :
 --fil a,b,c, --dest <identity hex> (plusieurs contacts), --state
 <fichier>. Ré-exportez les bundles pour chaque nouvelle paire
