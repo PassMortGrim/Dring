@@ -434,12 +434,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             match etat.contacts.len() {
                                 1 => {
                                     let h = etat.contacts[0].bundle.identity.clone();
+                                    eprintln!("destinataire : {h}");
                                     let d: [u8; 32] = unhex(&h)?
                                         .try_into()
                                         .expect("32 octets vérifiés");
                                     dest = Some(d);
                                     dest_hex = Some(h);
-                                    eprintln!("destinataire : {h}");
                                 }
                                 0 => {
                                     eprintln!(
