@@ -447,7 +447,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         if let Some(f) = etat
                                             .contacts
                                             .iter_mut()
-                                            .find(|f| f.bundle.identity == dest_hex)
+                                            .find(|f| Some(f.bundle.identity.as_str()) == dest_hex.as_deref())
                                         {
                                             if !f.session {
                                                 f.session = true;
