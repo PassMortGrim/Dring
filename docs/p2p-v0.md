@@ -51,7 +51,9 @@ désormais s'intégrer à libp2p, sans jamais en dépendre par défaut.
 P2P (feature libp2p requise, donc hors WASM et mobiles) :
 
 ```text
-# Alice (terminal 1) et Bob (terminal 2, autre PC du LAN possible)
+# Alice (terminal 1) et Bob (terminal 2, autre PC du LAN possible) :
+# les commandes /export et /contact se tapent DANS l'instance en
+# marche (invite stdin), pas sur la ligne de commande.
 dring-p2p --seed alice --port 4001
 dring-p2p --seed bob --port 4002
 # Puis, instances en marche (les fichiers restent sur chaque machine) :

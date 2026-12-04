@@ -319,26 +319,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     save_etat(&state_path, &etat)?;
 
-    // Destinataire : --dest <hex>, sinon l'unique contact connu.
-    let dest_hex: String = match &opts.dest {
+    // Destinataire : --dest <hex>, sinon l'unique contact connu. Sans
+    // contact au démarrage, l'instance reste en marche : /export puis
+    // /contact complètent le registre avant le premier message.
+    let dest_hex: Option<String> = match &opts.dest {
         Some(h) => {
             let v = unhex(h)?;
             if v.len() != 32 {
                 return Err("--dest attend une identité de 32 octets hex".into());
             }
-            hex(&v)
+            Some(hex(&v))
         }
-        None => {
-            if etat.contacts.len() == 1 {
-                etat.contacts[0].bundle.identity.clone()
-            } else if etat.contacts.is_empty() {
-                return Err("aucun contact : échangez les bundles (--export-bundle chez le pair, --contact ici)".into());
-            } else {
-                return Err("plusieurs contacts : précisez --dest <identity hex>".into());
+        None => match etat.contacts.len() {
+            1 => Some(etat.contacts[0].bundle.identity.clone()),
+            0 => {
+                eprintln!(
+                    "aucun contact : tapez /export <fichier>, transmettez-le au pair, puis /contact <fichier>"
+                );
+                None
             }
-        }
+            _ => return Err("plusieurs contacts : précisez --dest <identity hex>".into()),
+        },
     };
-    let dest: [u8; 32] = unhex(&dest_hex)?.try_into().expect("32 octets vérifiés");
+    let dest: Option<[u8; 32]> = match &dest_hex {
+        Some(h) => Some(unhex(h)?.try_into().expect("32 octets vérifiés")),
+        None => None,
+    };
 
     let p2p_seed = derive(&opts.seed, "libp2p");
     let keypair = keypair_from_seed(p2p_seed)?;
@@ -351,9 +357,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("dring-p2p : PeerId local {}", swarm.local_peer_id());
     eprintln!("dring-p2p : identité moteur {}", hex(&engine.identity()));
     eprintln!("dring-p2p : écoute tcp/{}, fils {:?}", opts.port, opts.fils);
-    eprintln!(
-        "dring-p2p : une ligne = un message chiffré (X3DH + Double Ratchet) vers {dest_hex}"
-    );
+    match &dest_hex {
+        Some(h) => eprintln!(
+            "dring-p2p : une ligne = un message chiffré (X3DH + Double Ratchet) vers {h}"
+        ),
+        None => eprintln!(
+            "dring-p2p : une ligne = un message chiffré (destinataire à définir par /contact)"
+        ),
+    }
 
     let mut stdin = tokio::io::BufReader::new(tokio::io::stdin()).lines();
     let mut vus: HashSet<([u8; 32], u64)> = HashSet::new();
@@ -416,7 +427,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             continue;
                         }
                         let now = maintenant();
-                        match engine.send(&dest, text.as_bytes(), now) {
+                        let Some(dest) = &dest else {
+                            eprintln!("aucun destinataire : /contact <fichier> d'abord");
+                            continue;
+                        };
+                        match engine.send(dest, text.as_bytes(), now) {
                             Ok(env) => {
                                 let enveloppe = p2p::P2pEnvelope {
                                     version: p2p::P2P_VERSION,
