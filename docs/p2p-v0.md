@@ -61,9 +61,11 @@ Les bundles s'échangent par fichiers AVANT de discuter (pas
 d'inconnus par défaut : propriété de sécurité du moteur). Chaque
 ligne tapée est chiffrée par le moteur (X3DH + Double Ratchet, wire
 SessionRequest 0x01 / Data 0x02), transportée dans l'enveloppe P2P
-0x30 par gossip, déchiffrée et affichée chez le pair. L'état du
-moteur (identité, ratchets, boîtes) persiste dans
-dring-p2p-<seed>.state : les sessions survivent aux redémarrages.
+0x30 par gossip, déchiffrée et affichée chez le pair. L'identité du
+moteur est dérivée de --seed (stable d'un lancement à l'autre) ; le
+registre des contacts persiste dans dring-p2p-<seed>.state.json
+(l'OPK consommée y est retirée dès la première session, les ratchets
+vivent en mémoire).
 `--horodatage` préfixe l'affichage d'une heure UTC. Options :
 --fil a,b,c, --dest <identity hex> (plusieurs contacts), --state
 <fichier>. Ré-exportez les bundles pour chaque nouvelle paire

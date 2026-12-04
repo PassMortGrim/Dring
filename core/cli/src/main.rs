@@ -14,9 +14,11 @@
 //! Chaque ligne tapée est chiffrée par le moteur (X3DH + Double
 //! Ratchet, wire SessionRequest 0x01 / Data 0x02), transportée dans
 //! l'enveloppe P2P 0x30 par gossip, déchiffrée et affichée chez le
-//! pair. L'état du moteur (identité, ratchets, boîtes) persiste dans
-//! dring-p2p-<seed>.state. `--horodatage` préfixe l'affichage d'une
-//! heure UTC (option de confort, à la manière d'un réglage d'app).
+//! pair. L'identité du moteur est dérivée de --seed (stable d'un
+//! lancement à l'autre) ; le registre des contacts persiste dans
+//! dring-p2p-<seed>.state.json. `--horodatage` préfixe l'affichage
+//! d'une heure UTC (option de confort, à la manière d'un réglage
+//! d'app).
 
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -151,6 +153,33 @@ impl BundleJson {
     }
 }
 
+/// Fiche d'un contact dans le registre local : bundle (avec l'OPK
+/// retirée dès qu'une session est établie) et état de session.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ContactFiche {
+    bundle: BundleJson,
+    #[serde(default)]
+    session: bool,
+}
+
+/// Registre persistant (dring-p2p-<seed>.state.json).
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Etat {
+    contacts: Vec<ContactFiche>,
+}
+
+fn load_etat(path: &str) -> Etat {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_etat(path: &str, etat: &Etat) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::write(path, serde_json::to_string_pretty(etat)?)?;
+    Ok(())
+}
+
 fn maintenant() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -174,30 +203,12 @@ fn derive(seed: &str, usage: &str) -> [u8; 32] {
     h.finalize().into()
 }
 
-fn save(path: &str, engine: &DringEngine) -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::write(path, engine.serialize())?;
-    Ok(())
-}
-
-fn load_connus(path: &str) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-fn save_known(path: &str, connus: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::write(path, serde_json::to_string_pretty(connus)?)?;
-    Ok(())
-}
-
 /// Décode une publication gossip : enveloppe P2P 0x30 -> Envelope
 /// moteur -> déchiffrement -> affichage des nouveaux messages.
 fn traiter_recu(
     engine: &mut DringEngine,
     vus: &mut HashSet<([u8; 32], u64)>,
     horodatage: bool,
-    state_path: &str,
     fil: &str,
     data: &[u8],
 ) {
@@ -239,11 +250,8 @@ fn traiter_recu(
                 String::new()
             };
             eprintln!("[{fil}] {horo}{} : {texte}", &qui[..8]);
-            engine.acknowledge(m.id);
+            let _ = engine.acknowledge(m.id);
         }
-    }
-    if let Err(e) = save(state_path, engine) {
-        eprintln!("sauvegarde impossible : {e}");
     }
 }
 
@@ -251,21 +259,16 @@ fn traiter_recu(
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = parse_opts()?;
 
-    // Moteur : état persistant (identité, sessions, ratchets, boîtes)
-    // pour que les sessions survivent aux redémarrages.
+    // Moteur : identité dérivée de --seed (stable d'un lancement à
+    // l'autre) ; sessions et ratchets vivent en mémoire.
     let state_path = opts
         .state
         .clone()
-        .unwrap_or_else(|| format!("dring-p2p-{}.state", opts.seed));
-    let mut engine = match std::fs::read(&state_path) {
-        Ok(bytes) => DringEngine::parse(&bytes)?,
-        Err(_) => {
-            let identity = derive(&opts.seed, "identity");
-            let dh = derive(&opts.seed, "dh");
-            DringEngine::from_keys(identity, dh)
-        }
-    };
-    save(&state_path, &engine)?;
+        .unwrap_or_else(|| format!("dring-p2p-{}.state.json", opts.seed));
+    let mut etat: Etat = load_etat(&state_path);
+    let identity = derive(&opts.seed, "identity");
+    let dh = derive(&opts.seed, "dh");
+    let mut engine = DringEngine::from_keys(identity, dh);
 
     // Export du bundle (à transmettre au pair avant de discuter).
     if let Some(path) = &opts.export_bundle {
@@ -274,28 +277,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("bundle exporté : {path}");
     }
 
-    // Contacts : registre local des identités déjà ajoutées (protège
-    // d'un bundle périmé, dont l'OPK a pu être consommée).
-    let known_path = format!("{state_path}.contacts.json");
-    let mut connus = load_connus(&known_path);
+    // Nouveaux contacts (fichiers bundle fournis en argument).
     for path in &opts.contacts {
         let bj: BundleJson = serde_json::from_slice(&std::fs::read(path)?)?;
         let bundle = bj.to_bundle()?;
         let id_hex = hex(&bundle.identity);
-        if connus.iter().any(|c| c == &id_hex) {
+        if etat
+            .contacts
+            .iter()
+            .any(|f| f.bundle.identity == id_hex)
+        {
             eprintln!("contact déjà connu : {id_hex}");
-        } else {
-            match engine.add_contact(bundle) {
-                Ok(_) => {
-                    eprintln!("contact ajouté : {id_hex}");
-                    connus.push(id_hex);
-                }
-                Err(e) => eprintln!("ajout refusé pour {id_hex} : {e}"),
+            continue;
+        }
+        match engine.add_contact(bundle) {
+            Ok(_) => {
+                eprintln!("contact ajouté : {id_hex}");
+                etat.contacts.push(ContactFiche {
+                    bundle: bj,
+                    session: false,
+                });
             }
+            Err(e) => eprintln!("ajout refusé pour {id_hex} : {e}"),
         }
     }
-    save_known(&known_path, &connus)?;
-    save(&state_path, &engine)?;
+    // Contacts déjà connus : rechargés dans le moteur neuf. L'OPK
+    // consommée a été retirée de la fiche à la première session, un
+    // redémarrage repart donc sans OPK (X3DH reste défini).
+    for f in &etat.contacts {
+        if let Ok(b) = f.bundle.to_bundle() {
+            let _ = engine.add_contact(b);
+        }
+    }
+    save_etat(&state_path, &etat)?;
 
     // Destinataire : --dest <hex>, sinon l'unique contact connu.
     let dest_hex: String = match &opts.dest {
@@ -307,9 +321,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             hex(&v)
         }
         None => {
-            if connus.len() == 1 {
-                connus[0].clone()
-            } else if connus.is_empty() {
+            if etat.contacts.len() == 1 {
+                etat.contacts[0].bundle.identity.clone()
+            } else if etat.contacts.is_empty() {
                 return Err("aucun contact : échangez les bundles (--export-bundle chez le pair, --contact ici)".into());
             } else {
                 return Err("plusieurs contacts : précisez --dest <identity hex>".into());
@@ -343,7 +357,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     SwarmEvent::Behaviour(be) => match be {
                         GossipEvent::Gossipsub(libp2p::gossipsub::Event::Message { message, .. }) => {
                             let fil = message.topic.to_string();
-                            traiter_recu(&mut engine, &mut vus, opts.horodatage, &state_path, &fil, &message.data);
+                            traiter_recu(&mut engine, &mut vus, opts.horodatage, &fil, &message.data);
                         }
                         other => {
                             for peer in on_event(&mut swarm, other) {
@@ -378,13 +392,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 match publish(&mut swarm, &enveloppe.thread, &p2p::encode(&enveloppe)?) {
                                     Ok(_) => {
                                         engine.mark_sent(env.id);
+                                        // Première session avec ce pair : la
+                                        // fiche perd son OPK (usage unique), un
+                                        // redémarrage repartira sans OPK.
+                                        if let Some(f) = etat
+                                            .contacts
+                                            .iter_mut()
+                                            .find(|f| f.bundle.identity == dest_hex)
+                                        {
+                                            if !f.session {
+                                                f.session = true;
+                                                f.bundle.one_time_prekey = None;
+                                                save_etat(&state_path, &etat)?;
+                                            }
+                                        }
                                     }
                                     Err(e) => {
                                         eprintln!("échec de publication : {e}");
                                         engine.mark_failed(env.id, maintenant());
                                     }
                                 }
-                                save(&state_path, &engine)?;
                             }
                             Err(e) => eprintln!("échec de chiffrement : {e}"),
                         }
@@ -394,6 +421,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    save(&state_path, &engine)?;
+    save_etat(&state_path, &etat)?;
     Ok(())
 }
