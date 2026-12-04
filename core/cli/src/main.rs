@@ -322,7 +322,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Destinataire : --dest <hex>, sinon l'unique contact connu. Sans
     // contact au démarrage, l'instance reste en marche : /export puis
     // /contact complètent le registre avant le premier message.
-    let dest_hex: Option<String> = match &opts.dest {
+    let mut dest_hex: Option<String> = match &opts.dest {
         Some(h) => {
             let v = unhex(h)?;
             if v.len() != 32 {
@@ -341,7 +341,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("plusieurs contacts : précisez --dest <identity hex>".into()),
         },
     };
-    let dest: Option<[u8; 32]> = match &dest_hex {
+    let mut dest: Option<[u8; 32]> = match &dest_hex {
         Some(h) => Some(unhex(h)?.try_into().expect("32 octets vérifiés")),
         None => None,
     };
@@ -427,11 +427,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             continue;
                         }
                         let now = maintenant();
-                        let Some(dest) = &dest else {
-                            eprintln!("aucun destinataire : /contact <fichier> d'abord");
-                            continue;
-                        };
-                        match engine.send(dest, text.as_bytes(), now) {
+                        // Destinataire résolu au fil de l'eau : le premier
+                        // contact connu (démarrage ou /contact) devient le
+                        // pair par défaut tant que --dest n'est pas imposé.
+                        if dest.is_none() {
+                            match etat.contacts.len() {
+                                1 => {
+                                    let h = etat.contacts[0].bundle.identity.clone();
+                                    let d: [u8; 32] = unhex(&h)?
+                                        .try_into()
+                                        .expect("32 octets vérifiés");
+                                    dest = Some(d);
+                                    dest_hex = Some(h);
+                                    eprintln!("destinataire : {h}");
+                                }
+                                0 => {
+                                    eprintln!(
+                                        "aucun destinataire : /contact <fichier> d'abord"
+                                    );
+                                    continue;
+                                }
+                                _ => {
+                                    eprintln!(
+                                        "plusieurs contacts : relancez avec --dest <identity hex>"
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
+                        let dest = dest.expect("destinataire résolu ci-dessus");
+                        match engine.send(&dest, text.as_bytes(), now) {
                             Ok(env) => {
                                 let enveloppe = p2p::P2pEnvelope {
                                     version: p2p::P2P_VERSION,
