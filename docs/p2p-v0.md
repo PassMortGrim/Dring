@@ -45,22 +45,30 @@ désormais s'intégrer à libp2p, sans jamais en dépendre par défaut.
 - Intégration UI/mobile : la feature `libp2p` est exclue des builds
   par défaut (net seul), WASM et mobiles restent inchangés.
 
-## Binaire de test : dring-p2p
+## Binaire de test : dring-p2p (E2EE)
 
-`core/cli` fournit `dring-p2p`, un binaire de test réseau (feature
-libp2p requise, donc hors WASM et mobiles) :
+`core/cli` fournit `dring-p2p`, un binaire de test E2EE sur la couche
+P2P (feature libp2p requise, donc hors WASM et mobiles) :
 
 ```text
-dring-p2p [--port 4001] [--seed graine] [--fil a,b,c]
+# Alice (terminal 1)
+dring-p2p --seed alice --port 4001 --export-bundle alice.json --contact bob.json
+# Bob (terminal 2, autre PC du LAN possible)
+dring-p2p --seed bob --port 4002 --export-bundle bob.json --contact alice.json
 ```
 
-Lancez deux instances sur le même LAN avec des --seed différents :
-elles se découvrent par mDNS, se dialent automatiquement, s'abonnent
-aux fils demandés et la DHT s'amorce dès le premier pair connu. Une
-ligne tapée dans une instance est publiée sur le premier fil et
-s'affiche dans l'autre. Mode TEST : le payload est transmis tel quel
-(transport aveugle 0x30) ; le chiffrement E2EE reste celui du moteur,
-à brancher pour un usage réel.
+Les bundles s'échangent par fichiers AVANT de discuter (pas
+d'inconnus par défaut : propriété de sécurité du moteur). Chaque
+ligne tapée est chiffrée par le moteur (X3DH + Double Ratchet, wire
+SessionRequest 0x01 / Data 0x02), transportée dans l'enveloppe P2P
+0x30 par gossip, déchiffrée et affichée chez le pair. L'état du
+moteur (identité, ratchets, boîtes) persiste dans
+dring-p2p-<seed>.state : les sessions survivent aux redémarrages.
+`--horodatage` préfixe l'affichage d'une heure UTC. Options :
+--fil a,b,c, --dest <identity hex> (plusieurs contacts), --state
+<fichier>. Ré-exportez les bundles pour chaque nouvelle paire
+d'instances : la One-Time PreKey d'un ancien bundle peut être déjà
+consommée.
 
 ## Confiance
 

@@ -1,15 +1,17 @@
 [package]
 name = "dring-p2p"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "AGPL-3.0"
-description = "Binaire de test de la couche P2P de Dring : mDNS + gossip + DHT"
+description = "Binaire de test E2EE de la couche P2P de Dring : X3DH + Double Ratchet sur gossip"
 
 [dependencies]
 dring-core = { path = "..", features = ["libp2p"] }
+futures = "0.3"
 libp2p = { version = "0.54", features = [
     "tokio", "tcp", "noise", "yamux", "gossipsub", "macros",
 ] }
-futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util"] }
