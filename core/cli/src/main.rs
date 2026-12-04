@@ -216,16 +216,27 @@ fn ajouter_contact(
     let bj: BundleJson = serde_json::from_slice(&std::fs::read(path)?)?;
     let bundle = bj.to_bundle()?;
     let id_hex = hex(&bundle.identity);
-    if etat.contacts.iter().any(|f| f.bundle.identity == id_hex) {
-        eprintln!("contact déjà connu : {id_hex}");
-        return Ok(());
-    }
     engine.add_contact(bundle)?;
-    etat.contacts.push(ContactFiche {
-        bundle: bj,
-        session: false,
-    });
-    eprintln!("contact ajouté : {id_hex}");
+    match etat
+        .contacts
+        .iter_mut()
+        .find(|f| f.bundle.identity == id_hex)
+    {
+        // Fiche existante : le bundle frais remplace l'ancien, les
+        // prekeys du pair ayant été régénérées à son redémarrage.
+        Some(f) => {
+            f.bundle = bj;
+            f.session = false;
+            eprintln!("contact actualisé (bundle frais) : {id_hex}");
+        }
+        None => {
+            etat.contacts.push(ContactFiche {
+                bundle: bj,
+                session: false,
+            });
+            eprintln!("contact ajouté : {id_hex}");
+        }
+    }
     Ok(())
 }
 
@@ -302,6 +313,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(path, json)?;
         eprintln!("bundle exporté : {path}");
     }
+    // Fichier bundle régénéré à CHAQUE démarrage (prekeys neuves) :
+    // après un redémarrage, le pair doit refaire /contact avec lui.
+    let bundle_path = format!("dring-p2p-{}.bundle.json", opts.seed);
+    let json = serde_json::to_string_pretty(&BundleJson::from_bundle(&engine.bundle()))?;
+    std::fs::write(&bundle_path, json)?;
+    eprintln!("bundle à jour : {bundle_path}");
 
     // Nouveaux contacts (fichiers bundle fournis en argument).
     for path in &opts.contacts {
@@ -309,13 +326,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("ajout refusé ({path}) : {e}");
         }
     }
-    // Contacts déjà connus : rechargés dans le moteur neuf. L'OPK
-    // consommée a été retirée de la fiche à la première session, un
-    // redémarrage repart donc sans OPK (X3DH reste défini).
-    for f in &etat.contacts {
-        if let Ok(b) = f.bundle.to_bundle() {
-            let _ = engine.add_contact(b);
-        }
+    // Contacts du registre : identités conservées (résolution de
+    // --dest), mais bundles NON rechargés : ceux du pair datent
+    // d'avant son redémarrage, ses prekeys ont été régénérées. Un
+    // /contact avec son fichier .bundle.json remet la fiche à jour.
+    if !etat.contacts.is_empty() {
+        eprintln!(
+            "registre : {} contact(s) connu(s), bundles probablement périmés (le pair a peut-être redémarré) : refaites /contact avec son .bundle.json",
+            etat.contacts.len()
+        );
     }
     save_etat(&state_path, &etat)?;
 

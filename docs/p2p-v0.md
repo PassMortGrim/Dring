@@ -57,8 +57,10 @@ P2P (feature libp2p requise, donc hors WASM et mobiles) :
 dring-p2p --seed alice --port 4001
 dring-p2p --seed bob --port 4002
 # Puis, instances en marche (les fichiers restent sur chaque machine) :
-/export alice.json     # chez Alice ; /export bob.json chez Bob
-/contact bob.json      # chez Alice ; /contact alice.json chez Bob
+/contact dring-p2p-bob.bundle.json    # chez Alice
+/contact dring-p2p-alice.bundle.json  # chez Bob
+# (/export <fichier> reste disponible pour un nom de fichier libre ;
+#  après un redémarrage, refaites /contact : bundles régénérés)
 ```
 
 Les bundles s'échangent par fichiers AVANT de discuter (pas
@@ -70,9 +72,12 @@ moteur est dérivée de --seed (stable d'un lancement à l'autre) ; le
 registre des contacts persiste dans dring-p2p-<seed>.state.json
 (l'OPK consommée y est retirée dès la première session, les ratchets
 vivent en mémoire). Les prekeys (SPK/OPK) étant régénérées à chaque
-lancement, les bundles s'échangent instances en marche (commandes
-/export et /contact) : un bundle copié avant un redémarrage est
-périmé.
+lancement, un bundle copié avant un redémarrage est périmé : chaque
+instance écrit son bundle à jour dans dring-p2p-<seed>.bundle.json
+au démarrage, et le registre ne recharge PAS les anciens bundles
+(identités seules). Après tout redémarrage d'un côté, l'autre côté
+refait /contact avec ce fichier ; le premier message échangé après
+une double actualisation rétablit la session (X3DH neuf).
 `--horodatage` préfixe l'affichage d'une heure UTC. Options :
 --fil a,b,c, --dest <identity hex> (plusieurs contacts), --state
 <fichier>. Ré-exportez les bundles pour chaque nouvelle paire
