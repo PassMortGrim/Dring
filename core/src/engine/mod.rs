@@ -1211,8 +1211,10 @@ mod tests {
             groups.iter().all(|g| g.len() == 5 && g.bytes().all(|b| b.is_ascii_digit())),
             "format attendu : 6 groupes de 5 chiffres, obtenu {sa}"
         );
-        // Clés différentes -> empreinte différente.
-        let other = DringEngine::new();
+        // Clés différentes -> empreinte différente. « other » doit être un
+        // contact d'alice : safety_number refuse une identité inconnue.
+        let mut other = DringEngine::new();
+        alice.add_contact(other.bundle()).expect("valid bundle");
         assert_ne!(sa, alice.safety_number(&other.identity()).unwrap());
         assert!(matches!(
             alice.safety_number(&[9u8; 32]),
