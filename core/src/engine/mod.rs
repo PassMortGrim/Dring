@@ -122,6 +122,9 @@ pub struct Contact {
 
 /// Message applicatif sérialisable.
 #[derive(Clone, Debug)]
+// La SessionRequest PQXDH porte le ciphertext ML-KEM (1088 octets) :
+// l'énum est transitoire (sérialisée aussitôt), l'écart de taille est voulu.
+#[allow(clippy::large_enum_variant)]
 pub enum EngineMessage {
     SessionRequest {
         sender: [u8; 32],
