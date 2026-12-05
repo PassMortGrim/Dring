@@ -538,7 +538,7 @@ impl DringEngine {
             #[cfg(not(feature = "pq"))]
             let (kem_ct, x3dh_ss, sk) = (
                 None,
-                None,
+                None::<[u8; 32]>,
                 prekeys::shared_secret(
                     &self.dh_static,
                     &eph,
@@ -672,10 +672,9 @@ impl DringEngine {
                 // Ratchet hybride (pq) : la paire KEM de la SPK devient la
                 // clé KEM de la première clé de ratchet du répondeur.
                 #[cfg(feature = "pq")]
-                let my_kem = {
-                    let dk_bytes = self.kem_spk.dk_bytes();
-                    Some((&dk_bytes, &self.kem_spk.ek))
-                };
+                let dk_bytes = self.kem_spk.dk_bytes();
+                #[cfg(feature = "pq")]
+                let my_kem = Some((&dk_bytes, &self.kem_spk.ek));
                 #[cfg(not(feature = "pq"))]
                 let my_kem:
                     Option<(&[u8; prekeys::KEM_DK_BYTES], &[u8; prekeys::KEM_PK_BYTES])> = None;
@@ -1201,7 +1200,7 @@ mod tests {
 
     #[test]
     fn safety_number_is_symmetric_and_stable() {
-        let (mut alice, mut bob) = linked_pair();
+        let (alice, bob) = linked_pair();
         let sa = alice.safety_number(&bob.identity()).unwrap();
         let sb = bob.safety_number(&alice.identity()).unwrap();
         assert_eq!(sa, sb);
