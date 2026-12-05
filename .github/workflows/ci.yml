@@ -250,6 +250,41 @@ jobs:
           find /tmp/dring-uni -name '*.kt' -print
           test -n "$(find /tmp/dring-uni -name '*.kt' -print -quit)" || { echo "::error::aucun fichier Kotlin généré"; exit 1; }
 
+  android-apk:
+    name: Client Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cible Rust Android
+        run: rustup target add aarch64-linux-android
+      - name: Installer cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Compiler libdring_android.so (arm64-v8a)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cd core
+          cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib
+      - name: Générer les bindings Kotlin (UniFFI)
+        run: |
+          cd core/android
+          cargo run --bin uniffi-bindgen -- generate --library ../target/aarch64-linux-android/release/libdring_android.so --language kotlin --out-dir ../clients/android/app/src/main/kotlin
+          find ../clients/android/app/src/main/kotlin -name '*.kt'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Construire l'APK debug
+        run: gradle -p clients/android assembleDebug --no-daemon
+      - name: Publier l'APK en artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dring-debug-apk
+          path: clients/android/app/build/outputs/apk/debug/app-debug.apk
+
   ios:
     name: Binding iOS (UniFFI Swift)
     runs-on: ubuntu-latest

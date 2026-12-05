@@ -1,0 +1,7 @@
+// Projet Android Dring : APK de test du moteur E2EE (UniFFI).
+// Les .so et les bindings Kotlin sont générés par scripts/android-build.sh
+// (ou le job CI "Client Android (APK)") avant le build Gradle.
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+    id 'org.jetbrains.kotlin.android' version '2.0.20' apply false
+}

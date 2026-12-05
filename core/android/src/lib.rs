@@ -226,6 +226,19 @@ impl DringEngine {
             .map_err(|err| DringError::Engine(err.to_string()))
     }
 
+    /// Chiffre un message et renvoie l'enveloppe en hexadécimal, déjà
+    /// marquée envoyée (transport manuel de test : le pair colle cette
+    /// chaîne dans son champ de réception, quel que soit le canal).
+    pub fn send_text_hex(&self, to: String, text: String, now: u64) -> Result<String> {
+        let to = unhex32(&to)?;
+        let env = self
+            .lock()
+            .send(&to, text.as_bytes(), now)
+            .map_err(|err| DringError::Engine(err.to_string()))?;
+        self.lock().mark_sent(env.id);
+        Ok(hex(&env.to_bytes()))
+    }
+
     /// Chiffre un message de groupe pour chaque membre (fan-out
     /// pairwise) ; les enveloppes partent via transmissions_due.
     pub fn send_group(&self, group_id: String, text: String, now: u64) -> Result<()> {

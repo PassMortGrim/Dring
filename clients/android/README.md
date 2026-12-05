@@ -26,3 +26,22 @@ cd clients/android
 ```
 
 Statut : squelette. Voir la feuille de route du README (MVP mois 1-4).
+
+## APK de test (moteur E2EE, transport manuel)
+
+Le job CI « Client Android (APK) » construit `app-debug.apk` (artefact
+GitHub Actions `dring-debug-apk`) : libdring_android.so (arm64-v8a,
+cargo-ndk), bindings Kotlin UniFFI générés à la volée, interface
+minimale (identité, bundle, contact, chiffrer/déchiffrer). Le transport
+n'est pas branché : le bundle s'échange en copiant le JSON, les
+enveloppes chiffrées en copiant l'hex (n'importe quel canal). Test sur
+deux téléphones :
+
+1. Sur chaque téléphone : « Copier mon bundle », envoyez le JSON à l'autre.
+2. Collez le bundle reçu, « Ajouter le contact » (premier contact =
+   destinataire par défaut).
+3. Tapez un message, « Chiffrer » : l'enveloppe hex est copiée,
+   transmettez-la à l'autre téléphone.
+4. Collez-la, « Déchiffrer » : le message déchiffré s'affiche.
+
+Étape suivante : transport P2P (LAN/libp2p) branché au même moteur.
