@@ -15,8 +15,9 @@ use rand_core::OsRng;
 
 type KemDecapsulationKey = <MlKem768 as KemCore>::DecapsulationKey;
 type KemEncapsulationKey = <MlKem768 as KemCore>::EncapsulationKey;
+type KemCiphertext = <MlKem768 as KemCore>::CiphertextSize;
 
-/// Erreur de clé KEM invalide (encodage refusé).
+/// Erreur de clé KEM invalide (encodage de longueur inattendue).
 #[derive(Debug, thiserror::Error)]
 #[error("clé ML-KEM invalide")]
 pub struct InvalidKemKey;
@@ -32,19 +33,20 @@ pub struct KemSpk {
 /// Génère une paire ML-KEM-768 (OsRng).
 pub fn generate() -> KemSpk {
     let (dk, ek) = MlKem768::generate(&mut OsRng);
-    KemSpk { dk, ek: ek.to_bytes().as_slice().try_into().expect("1184 octets") }
+    KemSpk { dk, ek: ek.as_bytes().as_slice().try_into().expect("1184 octets") }
 }
 
 /// Encapsule contre la clé publique du pair : renvoie (ciphertext, secret).
 pub fn encapsulate(ek: &[u8; 1184]) -> Result<([u8; 1088], [u8; 32]), InvalidKemKey> {
-    type EkArray = <KemEncapsulationKey as EncodedSizeUser>::EncodedSize;
-    let ek = KemEncapsulationKey::from_bytes(*EkArray::from_slice(ek))
+    let ek_arr = Array::<u8, <KemEncapsulationKey as EncodedSizeUser>::EncodedSize>::try_from(&ek[..])
         .map_err(|_| InvalidKemKey)?;
-    let (ct, ss) = ek.encapsulate(&mut OsRng).map_err(|_| InvalidKemKey)?;
+    let (ct, ss) = KemEncapsulationKey::from_bytes(&ek_arr)
+        .encapsulate(&mut OsRng)
+        .map_err(|_| InvalidKemKey)?;
     let mut ct_out = [0u8; 1088];
-    ct_out.copy_from_slice(ct.to_bytes().as_slice());
+    ct_out.copy_from_slice(ct.as_slice());
     let mut ss_out = [0u8; 32];
-    ss_out.copy_from_slice(ss.to_bytes().as_slice());
+    ss_out.copy_from_slice(ss.as_slice());
     Ok((ct_out, ss_out))
 }
 
@@ -52,12 +54,12 @@ pub fn encapsulate(ek: &[u8; 1184]) -> Result<([u8; 1088], [u8; 32]), InvalidKem
 /// décapsulation est infaillible, un ciphertext falsifié donne un secret
 /// différent qui fait échouer le déchiffrement AEAD du message.
 pub fn decapsulate(dk: &KemDecapsulationKey, ct: &[u8; 1088]) -> [u8; 32] {
-    type CtSize = <MlKem768 as KemCore>::CiphertextSize;
+    let ct_arr = Array::<u8, KemCiphertext>::try_from(&ct[..]).expect("1088 octets");
     let ss = dk
-        .decapsulate(Array::<u8, CtSize>::from_slice(ct))
+        .decapsulate(&ct_arr)
         .expect("décapsulation ML-KEM infaillible (rejet implicite)");
     let mut out = [0u8; 32];
-    out.copy_from_slice(ss.to_bytes().as_slice());
+    out.copy_from_slice(ss.as_slice());
     out
 }
 
