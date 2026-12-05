@@ -30,9 +30,9 @@ pub fn safety_number(a: &[u8; 32], b: &[u8; 32]) -> String {
     }
     // 30 premiers octets -> 6 groupes de 5 chiffres.
     let mut out = String::with_capacity(35);
-    for (i, chunk) in h[..30].chunks_exact(5).enumerate() {
-        let value = u64::from_be_bytes([0, 0, 0, chunk[0], chunk[1], chunk[2], chunk[3], chunk[4]])
-            % 100_000;
+    for i in 0..6 {
+        let c = &h[5 * i..5 * i + 5];
+        let value = u64::from_be_bytes([0, 0, 0, c[0], c[1], c[2], c[3], c[4]]) % 100_000;
         if i > 0 {
             out.push(' ');
         }
