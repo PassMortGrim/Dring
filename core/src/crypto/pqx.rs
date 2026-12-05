@@ -13,7 +13,9 @@ use ml_kem::kem::{Decapsulate, Encapsulate};
 use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
 use rand_core::OsRng;
 
-type KemDecapsulationKey = <MlKem768 as KemCore>::DecapsulationKey;
+use crate::crypto::prekeys;
+
+pub type KemDecapsulationKey = <MlKem768 as KemCore>::DecapsulationKey;
 type KemEncapsulationKey = <MlKem768 as KemCore>::EncapsulationKey;
 type KemCiphertext = <MlKem768 as KemCore>::CiphertextSize;
 
@@ -34,6 +36,28 @@ pub struct KemSpk {
 pub fn generate() -> KemSpk {
     let (dk, ek) = MlKem768::generate(&mut OsRng);
     KemSpk { dk, ek: ek.as_bytes().as_slice().try_into().expect("1184 octets") }
+}
+
+impl KemSpk {
+    /// Encodage de la clé de décapsulation (transfert interne au moteur,
+    /// ex. initialisation de session du répondeur avec la paire KEM SPK).
+    pub fn dk_bytes(&self) -> [u8; prekeys::KEM_DK_BYTES] {
+        decapsulation_key_bytes(&self.dk)
+    }
+}
+
+/// Sérialise une clé de décapsulation ML-KEM (transfert interne).
+pub fn decapsulation_key_bytes(dk: &KemDecapsulationKey) -> [u8; prekeys::KEM_DK_BYTES] {
+    dk.as_bytes().as_slice().try_into().expect("2400 octets (FIPS 203)")
+}
+
+/// Reconstitue une clé de décapsulation depuis son encodage.
+pub fn decapsulation_key_from(
+    bytes: &[u8; prekeys::KEM_DK_BYTES],
+) -> Result<KemDecapsulationKey, InvalidKemKey> {
+    let arr = Array::<u8, <KemDecapsulationKey as EncodedSizeUser>::EncodedSize>::try_from(&bytes[..])
+        .map_err(|_| InvalidKemKey)?;
+    Ok(KemDecapsulationKey::from_bytes(&arr))
 }
 
 /// Encapsule contre la clé publique du pair : renvoie (ciphertext, secret).

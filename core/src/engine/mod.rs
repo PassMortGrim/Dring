@@ -21,15 +21,22 @@
 //! La consommation unique des OPK donne la confidentialité forward pour
 //! les sessions initiées hors ligne ; sans OPK disponible, X3DH reste
 //! défini (DH1-DH3). La vérification hors bande des clés publiques (QR,
-//! safety number) reste recommandée.
+//! nombre de sécurité crypto/safety.rs) reste recommandée.
 //!
 //! Format filaire des messages (à l'intérieur de l'enveloppe, donc invisible
 //! des relais) :
-//!   0x01 SessionRequest : [0x01][sender 32][eph 32][sig 64][header 40][ct]
+//!   0x01 SessionRequest : [0x01][sender 32][eph 32][sig 64][opk 8]
+//!   [header][ct]
 //!   0x03 SessionRequest PQXDH : idem 0x01 + ciphertext ML-KEM-768 (1088
-//!   octets, feature "pq") : le secret KEM est mélangé aux DH1..DH4 dans
-//!   le HKDF (étiquette "dring-x3dh-v3-pq").
-//!   0x02 Data           : [0x02][sender 32][header 40][ct]
+//!   octets, feature "pq") après l'en-tête : le secret KEM est mélangé
+//!   aux DH1..DH4 (SK) et à la première chaîne du ratchet hybride.
+//!   0x02 Data           : [0x02][sender 32][header][ct]
+//!
+//!   En-tête de ratchet (longueur variable, octet de fanions) : [dh 32]
+//!   [pn 4][n 4][fanions 1][clé KEM 1184 ?][ciphertext KEM 1088 ?]. En
+//!   ratchet hybride (feature "pq"), chaque clé de ratchet porte une
+//!   paire ML-KEM : l'émetteur annonce sa clé KEM et répète le
+//!   ciphertext KEM de l'époque dans chaque en-tête (pertes tolérées).
 //!
 //! Les messages de groupe (payload 0x10, décodé dans engine/groups.rs)
 //! circulent dans ces enveloppes, chiffrés pairwise pour chaque membre.
@@ -47,6 +54,7 @@ use groups::{Group, GROUP_TAG};
 use crate::crypto::ratchet::{Header, Session};
 use crate::crypto::keys;
 use crate::crypto::prekeys;
+use crate::crypto::safety;
 #[cfg(feature = "pq")]
 use crate::crypto::pqx;
 use crate::sync::envelope::Envelope;
@@ -174,11 +182,16 @@ impl EngineMessage {
     pub fn parse(bytes: &[u8]) -> Result<Self, EngineError> {
         match bytes.first().copied() {
             Some(0x01) | Some(0x03) => {
-                // Trame commune 0x01/0x03 : la 0x03 ajoute le ciphertext
-                // ML-KEM-768 (X3DH hybride PQXDH) après les octets fixes.
+                // Trame commune 0x01/0x03 : en-tête de ratchet à longueur
+                // variable (fanions KEM), puis ciphertext ML-KEM-768 de la
+                // SPK (0x03, X3DH hybride PQXDH) et payload chiffré.
+                if bytes.len() < 178 {
+                    return Err(EngineError::Malformed);
+                }
+                let header_len = Header::encoded_len(bytes[177]);
                 let kem_len =
                     if bytes[0] == 0x03 { Some(prekeys::KEM_CT_BYTES) } else { None };
-                let fixed = 177 + kem_len.unwrap_or(0);
+                let fixed = 137 + header_len + kem_len.unwrap_or(0);
                 if bytes.len() < fixed {
                     return Err(EngineError::Malformed);
                 }
@@ -189,22 +202,32 @@ impl EngineMessage {
                 let mut signature = [0u8; 64];
                 signature.copy_from_slice(&bytes[65..129]);
                 let opk_id = u64::from_be_bytes(bytes[129..137].try_into().expect("8 octets"));
-                let header = Header::decode(&bytes[137..177]).ok_or(EngineError::Malformed)?;
+                let header = Header::decode(&bytes[137..137 + header_len])
+                    .ok_or(EngineError::Malformed)?;
                 let (kem_ct, ciphertext) = match kem_len {
                     Some(n) => {
                         let mut ct = [0u8; prekeys::KEM_CT_BYTES];
-                        ct.copy_from_slice(&bytes[177..177 + n]);
-                        (Some(ct), &bytes[177 + n..])
+                        ct.copy_from_slice(&bytes[137 + header_len..137 + header_len + n]);
+                        (Some(ct), &bytes[137 + header_len + n..])
                     }
-                    None => (None, &bytes[177..]),
+                    None => (None, &bytes[137 + header_len..]),
                 };
                 Ok(Self::SessionRequest { sender, eph_pub, signature, opk_id, kem_ct, header, ciphertext: ciphertext.to_vec() })
             }
-            Some(0x02) if bytes.len() >= 73 => {
+            Some(0x02) => {
+                // Data : en-tête à longueur variable après l'expéditeur.
+                if bytes.len() < 74 {
+                    return Err(EngineError::Malformed);
+                }
+                let header_len = Header::encoded_len(bytes[73]);
+                if bytes.len() < 33 + header_len {
+                    return Err(EngineError::Malformed);
+                }
                 let mut sender = [0u8; 32];
                 sender.copy_from_slice(&bytes[1..33]);
-                let header = Header::decode(&bytes[33..73]).ok_or(EngineError::Malformed)?;
-                Ok(Self::Data { sender, header, ciphertext: bytes[73..].to_vec() })
+                let header = Header::decode(&bytes[33..33 + header_len])
+                    .ok_or(EngineError::Malformed)?;
+                Ok(Self::Data { sender, header, ciphertext: bytes[33 + header_len..].to_vec() })
             }
             _ => Err(EngineError::Malformed),
         }
@@ -483,12 +506,13 @@ impl DringEngine {
             // KEM de la SPK du contact, secret mélangé aux DH dans le
             // HKDF. Repli : bundle sans clé KEM -> X3DH classique (0x01).
             #[cfg(feature = "pq")]
-            let (kem_ct, sk) = match contact.kem_spk {
+            let (kem_ct, x3dh_ss, sk) = match contact.kem_spk {
                 Some(kem_ek) => {
                     let (ct, ss) =
                         pqx::encapsulate(&kem_ek).map_err(|_| EngineError::Crypto)?;
                     (
                         Some(ct),
+                        Some(ss),
                         prekeys::shared_secret_pq(
                             &self.dh_static,
                             &eph,
@@ -501,6 +525,7 @@ impl DringEngine {
                 }
                 None => (
                     None,
+                    None,
                     prekeys::shared_secret(
                         &self.dh_static,
                         &eph,
@@ -511,7 +536,8 @@ impl DringEngine {
                 ),
             };
             #[cfg(not(feature = "pq"))]
-            let (kem_ct, sk) = (
+            let (kem_ct, x3dh_ss, sk) = (
+                None,
                 None,
                 prekeys::shared_secret(
                     &self.dh_static,
@@ -521,7 +547,17 @@ impl DringEngine {
                     opk.as_ref(),
                 ),
             );
-            let mut session = Session::init_alice(&sk, contact.signed_prekey);
+            // Ratchet hybride (pq) : la clé KEM du bundle du pair et le
+            // secret ML-KEM de la SessionRequest nourrissent les chaînes.
+            #[cfg(feature = "pq")]
+            let mut session = Session::init_alice(
+                &sk,
+                contact.signed_prekey,
+                contact.kem_spk.as_ref(),
+                x3dh_ss.as_ref(),
+            );
+            #[cfg(not(feature = "pq"))]
+            let mut session = Session::init_alice(&sk, contact.signed_prekey, None, None);
             let (header, ciphertext) = session.encrypt(plaintext, &[]).map_err(|_| EngineError::Crypto)?;
             // OPK à usage unique : la copie locale est retirée pour ne jamais
             // la réutiliser. Une session perdue repartira sans OPK, X3DH
@@ -588,42 +624,67 @@ impl DringEngine {
                     Some(pair)
                 };
                 // X3DH hybride (PQXDH) : décapsulation ML-KEM puis mélange
-                // du secret KEM aux DH. Sans feature pq : refus propre.
+                // du secret KEM aux DH (et à la première chaîne du ratchet).
+                // Sans feature pq : refus propre.
                 #[cfg(feature = "pq")]
-                let sk = match kem_ct {
+                let (sk, pending_kem_ss) = match kem_ct {
                     Some(ct) => {
                         let ss = pqx::decapsulate(&self.kem_spk.dk, &ct);
-                        prekeys::respond_pq(
+                        (
+                            prekeys::respond_pq(
+                                &self.dh_static,
+                                &self.signed_prekey,
+                                &contact.dh_static,
+                                &eph_pub,
+                                opk.as_ref(),
+                                &ss,
+                            ),
+                            Some(ss),
+                        )
+                    }
+                    None => (
+                        prekeys::respond(
                             &self.dh_static,
                             &self.signed_prekey,
                             &contact.dh_static,
                             &eph_pub,
                             opk.as_ref(),
-                            &ss,
-                        )
-                    }
-                    None => prekeys::respond(
-                        &self.dh_static,
-                        &self.signed_prekey,
-                        &contact.dh_static,
-                        &eph_pub,
-                        opk.as_ref(),
+                        ),
+                        None,
                     ),
                 };
                 #[cfg(not(feature = "pq"))]
-                let sk = {
+                let (sk, pending_kem_ss) = {
                     if kem_ct.is_some() {
                         return Err(EngineError::PqUnsupported);
                     }
-                    prekeys::respond(
-                        &self.dh_static,
-                        &self.signed_prekey,
-                        &contact.dh_static,
-                        &eph_pub,
-                        opk.as_ref(),
+                    (
+                        prekeys::respond(
+                            &self.dh_static,
+                            &self.signed_prekey,
+                            &contact.dh_static,
+                            &eph_pub,
+                            opk.as_ref(),
+                        ),
+                        None,
                     )
                 };
-                let mut session = Session::init_bob(&sk, self.signed_prekey.clone());
+                // Ratchet hybride (pq) : la paire KEM de la SPK devient la
+                // clé KEM de la première clé de ratchet du répondeur.
+                #[cfg(feature = "pq")]
+                let my_kem = {
+                    let dk_bytes = self.kem_spk.dk_bytes();
+                    Some((&dk_bytes, &self.kem_spk.ek))
+                };
+                #[cfg(not(feature = "pq"))]
+                let my_kem:
+                    Option<(&[u8; prekeys::KEM_DK_BYTES], &[u8; prekeys::KEM_PK_BYTES])> = None;
+                let mut session = Session::init_bob(
+                    &sk,
+                    self.signed_prekey.clone(),
+                    pending_kem_ss.as_ref(),
+                    my_kem,
+                );
                 let plaintext = session.decrypt(&header, &ciphertext, &[]).map_err(|_| EngineError::Crypto)?;
                 self.sessions.insert(sender, session);
                 (sender, plaintext)
@@ -839,6 +900,14 @@ impl DringEngine {
     /// Accusé de lecture applicatif.
     pub fn acknowledge(&mut self, id: u64) -> bool {
         self.mailbox.acknowledge(id).is_some()
+    }
+
+    /// Nombre de sécurité avec un contact : empreinte symétrique des deux
+    /// clés d'identité Ed25519 (6 groupes de 5 chiffres) à comparer hors
+    /// bande (lecture croisée, QR) pour détecter une substitution de clé.
+    pub fn safety_number(&self, contact: &[u8; 32]) -> Result<String, EngineError> {
+        let known = self.contacts.get(contact).ok_or(EngineError::UnknownContact)?;
+        Ok(safety::safety_number(&self.identity(), &known.identity))
     }
 }
 
@@ -1103,9 +1172,10 @@ mod tests {
     fn pqx_tampered_kem_ciphertext_rejected() {
         let (mut alice, mut bob) = linked_pair();
         let mut envelope = alice.send(&bob.identity(), b"pq", 1000).unwrap();
-        // Ciphertext ML-KEM falsifié (octets 177..1265) : rejet implicite,
-        // le secret dérivé diffère et l'authentification du message échoue.
-        envelope.ciphertext[200] ^= 0xFF;
+        // Ciphertext ML-KEM de la SPK falsifié (il suit l'en-tête hybride,
+        // 137 + 1225 = 1362..2450) : rejet implicite, le secret dérivé
+        // diffère et l'authentification du message échoue.
+        envelope.ciphertext[1400] ^= 0xFF;
         assert!(matches!(bob.receive(&envelope, 1000), Err(EngineError::Crypto)));
     }
 
@@ -1127,5 +1197,27 @@ mod tests {
         assert_eq!(envelope.ciphertext[0], 0x01);
         bob.receive(&envelope, 1000).unwrap();
         assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"classique");
+    }
+
+    #[test]
+    fn safety_number_is_symmetric_and_stable() {
+        let (mut alice, mut bob) = linked_pair();
+        let sa = alice.safety_number(&bob.identity()).unwrap();
+        let sb = bob.safety_number(&alice.identity()).unwrap();
+        assert_eq!(sa, sb);
+        // 6 groupes de 5 chiffres.
+        let groups: Vec<&str> = sa.split(' ').collect();
+        assert_eq!(groups.len(), 6);
+        assert!(
+            groups.iter().all(|g| g.len() == 5 && g.bytes().all(|b| b.is_ascii_digit())),
+            "format attendu : 6 groupes de 5 chiffres, obtenu {sa}"
+        );
+        // Clés différentes -> empreinte différente.
+        let other = DringEngine::new();
+        assert_ne!(sa, alice.safety_number(&other.identity()).unwrap());
+        assert!(matches!(
+            alice.safety_number(&[9u8; 32]),
+            Err(EngineError::UnknownContact)
+        ));
     }
 }

@@ -22,6 +22,8 @@ pub const NO_ONE_TIME_PREKEY: u64 = 0;
 pub const KEM_PK_BYTES: usize = 1184;
 /// Taille du ciphertext ML-KEM-768 (FIPS 203).
 pub const KEM_CT_BYTES: usize = 1088;
+/// Taille encodée de la clé de décapsulation ML-KEM-768 (FIPS 203).
+pub const KEM_DK_BYTES: usize = 2400;
 
 /// SK X3DH côté initiateur (Alice) : IKa = clé statique X25519 locale,
 /// EKa = éphémère locale ; SPKb / OPKb = clés publiques du bundle du pair.
