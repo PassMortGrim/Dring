@@ -152,10 +152,10 @@ impl EngineMessage {
                 out.extend_from_slice(signature);
                 out.extend_from_slice(&opk_id.to_be_bytes());
                 out.extend_from_slice(&header.encode());
-                out.extend_from_slice(ciphertext);
                 if let Some(ct) = kem_ct {
                     out.extend_from_slice(ct);
                 }
+                out.extend_from_slice(ciphertext);
                 out
             }
             Self::Data { sender, header, ciphertext } => {
@@ -1109,11 +1109,15 @@ mod tests {
     #[cfg(feature = "pq")]
     #[test]
     fn pqx_contact_without_kem_falls_back_to_classical() {
-        // Bundle ancien (sans clé KEM) : X3DH classique, wire 0x01.
+        // Bundle « ancien » (sans clé KEM) : signature de la SPK seule,
+        // comme un client d'avant PQXDH. X3DH classique, wire 0x01.
         let mut alice = DringEngine::new();
         let mut bob = DringEngine::new();
         let mut bob_bundle = bob.bundle();
         bob_bundle.kem_spk = None;
+        let bob_identity = keys::IdentityKeyPair::from_secret(bob.identity_secret_bytes());
+        bob_bundle.signed_prekey_signature =
+            bob_identity.sign(&bob_bundle.signed_prekey).to_bytes();
         alice.add_contact(bob_bundle).expect("bundle");
         bob.add_contact(alice.bundle()).expect("bundle");
         let envelope = alice.send(&bob.identity(), b"classique", 1000).unwrap();
