@@ -277,13 +277,16 @@ jobs:
             exit 1
           fi
           cd core/android
-          cargo run --bin uniffi-bindgen -- generate --library "$SO_ABS" --language kotlin --out-dir ../clients/android/app/src/main/kotlin 2>&1 | tee /tmp/uniffi-apk.log
+          # Chemin absolu : depuis core/android, ../clients serait core/clients.
+          UNI_OUT="$GITHUB_WORKSPACE/clients/android/app/src/main/kotlin"
+          cargo run --bin uniffi-bindgen -- generate --library "$SO_ABS" --language kotlin --out-dir "$UNI_OUT" 2>&1 | tee /tmp/uniffi-apk.log
           code=$?
           if [ $code -ne 0 ]; then
             tail -c 3000 /tmp/uniffi-apk.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=uniffi-apk.txt,line=%d::%s\n", NR, $0 }'
             exit $code
           fi
-          find ../clients/android/app/src/main/kotlin -name '*.kt'
+          find "$UNI_OUT" -name '*.kt'
+          test -n "$(find "$UNI_OUT" -name '*.kt' -print -quit)" || { echo "::error::aucun fichier Kotlin généré dans $UNI_OUT"; exit 1; }
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -300,6 +303,14 @@ jobs:
           if [ $code -ne 0 ]; then
             sed 's/\x1b\[[0-9;]*m//g' /tmp/gradle-apk.log | grep -aE "^e: |^error|What went wrong|Caused by|AAPT" | head -24 | tr '\n' '~' | fold -w 650 | head -9 | awk '{ printf "::error file=gradle-apk.txt,line=%d::%s\n", NR, $0 }'
             tail -c 3500 /tmp/gradle-apk.log | tr '\n\r\t' '   ' | fold -w 650 | head -9 | awk '{ printf "::error file=tail-gradle-apk.txt,line=%d::%s\n", NR, $0 }'
+            cd "$GITHUB_WORKSPACE"
+            git config user.email "ci@dring.local"
+            git config user.name "CI diagnostics"
+            git checkout -B diag-gradle-apk
+            cp /tmp/gradle-apk.log diag-gradle-apk.log
+            git add -f diag-gradle-apk.log
+            git commit -m "ci: log gradle-apk (run ${GITHUB_RUN_NUMBER})" || echo "::warning::commit diag impossible"
+            git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-gradle-apk || echo "::warning::push diag impossible"
           fi
           exit $code
       - name: Publier l'APK en artefact
