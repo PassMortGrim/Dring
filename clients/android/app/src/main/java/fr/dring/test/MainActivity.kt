@@ -95,7 +95,7 @@ class MainActivity : Activity() {
             engine = DringEngine.fromSecrets(Base64.getDecoder().decode(id), Base64.getDecoder().decode(dh))
             log("Moteur rechargé, identité : " + raccourci(engine!!.identity()))
         } else {
-            val e = DringEngine.new()
+            val e = DringEngine()
             engine = e
             p.edit()
                 .putString("identity", Base64.getEncoder().encodeToString(e.identitySecret()))
@@ -175,7 +175,7 @@ class MainActivity : Activity() {
         val champEnveloppe = champ("Coller l'enveloppe hex reçue", mono = true)
 
         colonne.addView(bouton("Nouveau moteur (clés aléatoires)") {
-            val e = DringEngine.new()
+            val e = DringEngine()
             engine = e
             dest = null
             prefs().edit()
