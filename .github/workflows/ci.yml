@@ -267,8 +267,22 @@ jobs:
           cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib
       - name: Générer les bindings Kotlin (UniFFI)
         run: |
+          set -o pipefail
+          set +e
+          SO_ABS=$(find "$GITHUB_WORKSPACE/core" -name libdring_android.so -path '*aarch64-linux-android*' | head -1)
+          echo "SO=$SO_ABS"
+          if [ -z "$SO_ABS" ]; then
+            echo "::error::libdring_android.so (aarch64) introuvable après cargo-ndk"
+            find "$GITHUB_WORKSPACE/core" -name '*.so' | head -20
+            exit 1
+          fi
           cd core/android
-          cargo run --bin uniffi-bindgen -- generate --library ../target/aarch64-linux-android/release/libdring_android.so --language kotlin --out-dir ../clients/android/app/src/main/kotlin
+          cargo run --bin uniffi-bindgen -- generate --library "$SO_ABS" --language kotlin --out-dir ../clients/android/app/src/main/kotlin 2>&1 | tee /tmp/uniffi-apk.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            tail -c 3000 /tmp/uniffi-apk.log | tr '\n\r\t' '   ' | fold -w 650 | head -6 | awk '{ printf "::error file=uniffi-apk.txt,line=%d::%s\n", NR, $0 }'
+            exit $code
+          fi
           find ../clients/android/app/src/main/kotlin -name '*.kt'
       - uses: actions/setup-java@v4
         with:
