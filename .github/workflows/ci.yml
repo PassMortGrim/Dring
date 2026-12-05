@@ -292,7 +292,16 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Construire l'APK debug
-        run: gradle -p clients/android assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          set +e
+          gradle -p clients/android assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-apk.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            sed 's/\x1b\[[0-9;]*m//g' /tmp/gradle-apk.log | grep -aE "^e: |^error|What went wrong|Caused by|AAPT" | head -24 | tr '\n' '~' | fold -w 650 | head -9 | awk '{ printf "::error file=gradle-apk.txt,line=%d::%s\n", NR, $0 }'
+            tail -c 3500 /tmp/gradle-apk.log | tr '\n\r\t' '   ' | fold -w 650 | head -9 | awk '{ printf "::error file=tail-gradle-apk.txt,line=%d::%s\n", NR, $0 }'
+          fi
+          exit $code
       - name: Publier l'APK en artefact
         uses: actions/upload-artifact@v4
         with:

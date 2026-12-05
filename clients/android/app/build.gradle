@@ -28,3 +28,10 @@ android {
         jvmTarget = '17'
     }
 }
+
+dependencies {
+    // Runtime des bindings UniFFI 0.28 (Kotlin) : JNA (variante AAR
+    // qui embarque libjnidispatch pour Android) + coroutines.
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3'
+}
