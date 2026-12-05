@@ -339,10 +339,10 @@ impl DringEngine {
         let dh_static = self.dh_static.public_bytes();
         let signature = self.identity.sign(&dh_static).to_bytes();
         let signed_prekey = self.signed_prekey.public_bytes();
+        // Sans la feature pq, le champ kem_spk du bundle n'existe pas :
+        // aucune liaison à produire (évite une Option non typée, E0282).
         #[cfg(feature = "pq")]
         let kem_spk = Some(self.kem_spk.ek);
-        #[cfg(not(feature = "pq"))]
-        let kem_spk = None;
         if self.one_time.is_empty() {
             // Lot épuisé : bundle sans OPK (X3DH reste défini, DH1-DH3).
             return IdentityBundle {
@@ -380,6 +380,7 @@ impl DringEngine {
             ed25519_dalek::Signature::from_bytes(&bundle.signed_prekey_signature);
         // La signature de la SPK couvre aussi la clé KEM (PQXDH) : les
         // deux sont authentifiées ensemble par l'identité du pair.
+        #[allow(unused_mut)] // mut utile seulement sous la feature pq
         let mut spk_material = bundle.signed_prekey.to_vec();
         #[cfg(feature = "pq")]
         if let Some(kem) = bundle.kem_spk {
