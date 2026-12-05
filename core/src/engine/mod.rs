@@ -1200,7 +1200,7 @@ mod tests {
 
     #[test]
     fn safety_number_is_symmetric_and_stable() {
-        let (alice, bob) = linked_pair();
+        let (mut alice, bob) = linked_pair();
         let sa = alice.safety_number(&bob.identity()).unwrap();
         let sb = bob.safety_number(&alice.identity()).unwrap();
         assert_eq!(sa, sb);
@@ -1213,7 +1213,7 @@ mod tests {
         );
         // Clés différentes -> empreinte différente. « other » doit être un
         // contact d'alice : safety_number refuse une identité inconnue.
-        let mut other = DringEngine::new();
+        let other = DringEngine::new();
         alice.add_contact(other.bundle()).expect("valid bundle");
         assert_ne!(sa, alice.safety_number(&other.identity()).unwrap());
         assert!(matches!(
