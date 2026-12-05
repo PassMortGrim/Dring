@@ -26,6 +26,9 @@
 //! Format filaire des messages (à l'intérieur de l'enveloppe, donc invisible
 //! des relais) :
 //!   0x01 SessionRequest : [0x01][sender 32][eph 32][sig 64][header 40][ct]
+//!   0x03 SessionRequest PQXDH : idem 0x01 + ciphertext ML-KEM-768 (1088
+//!   octets, feature "pq") : le secret KEM est mélangé aux DH1..DH4 dans
+//!   le HKDF (étiquette "dring-x3dh-v3-pq").
 //!   0x02 Data           : [0x02][sender 32][header 40][ct]
 //!
 //! Les messages de groupe (payload 0x10, décodé dans engine/groups.rs)
@@ -44,6 +47,8 @@ use groups::{Group, GROUP_TAG};
 use crate::crypto::ratchet::{Header, Session};
 use crate::crypto::keys;
 use crate::crypto::prekeys;
+#[cfg(feature = "pq")]
+use crate::crypto::pqx;
 use crate::sync::envelope::Envelope;
 use crate::sync::mailbox::Mailbox;
 use crate::sync::outbox::Outbox;
@@ -77,6 +82,8 @@ pub enum EngineError {
     FileTooLarge { max: usize },
     #[error("trop de transferts de fichiers en cours")]
     AttachmentOverflow,
+    #[error("message post-quantique reçu mais la feature pq est désactivée")]
+    PqUnsupported,
 }
 
 /// Bundle public d'identité, à partager par QR code ou lien d'invitation.
@@ -90,8 +97,13 @@ pub struct IdentityBundle {
     pub signature: [u8; 64],
     /// Clé publique du Signed PreKey (clé de ratchet initiale du répondeur).
     pub signed_prekey: [u8; 32],
-    /// Signature Ed25519 de `signed_prekey` par `identity`.
+    /// Signature Ed25519 de `signed_prekey` (et de la clé KEM associée
+    /// quand la feature "pq" est active) par `identity`.
     pub signed_prekey_signature: [u8; 64],
+    /// Clé d'encapsulation ML-KEM-768 associée à la Signed PreKey
+    /// (X3DH hybride PQXDH, feature "pq") ; None en classique.
+    #[cfg(feature = "pq")]
+    pub kem_spk: Option<[u8; prekeys::KEM_PK_BYTES]>,
     /// One-Time PreKey proposée par ce bundle : (clé publique, identifiant).
     /// Consommée une seule fois, à l'établissement de session.
     pub one_time_prekey: Option<([u8; 32], u64)>,
@@ -103,6 +115,8 @@ pub struct Contact {
     pub identity: [u8; 32],
     pub dh_static: [u8; 32],
     pub signed_prekey: [u8; 32],
+    #[cfg(feature = "pq")]
+    pub kem_spk: Option<[u8; prekeys::KEM_PK_BYTES]>,
     pub one_time_prekey: Option<([u8; 32], u64)>,
 }
 
@@ -115,6 +129,8 @@ pub enum EngineMessage {
         signature: [u8; 64],
         /// Identifiant de la One-Time PreKey utilisée (0 : aucune).
         opk_id: u64,
+        /// Ciphertext ML-KEM-768 (X3DH hybride PQXDH ; Some = version 0x03).
+        kem_ct: Option<[u8; prekeys::KEM_CT_BYTES]>,
         header: Header,
         ciphertext: Vec<u8>,
     },
@@ -128,14 +144,18 @@ pub enum EngineMessage {
 impl EngineMessage {
     pub fn serialize(&self) -> Vec<u8> {
         match self {
-            Self::SessionRequest { sender, eph_pub, signature, opk_id, header, ciphertext } => {
-                let mut out = vec![0x01];
+            Self::SessionRequest { sender, eph_pub, signature, opk_id, kem_ct, header, ciphertext } => {
+                // 0x01 classique, 0x03 avec ciphertext ML-KEM (PQXDH).
+                let mut out = vec![if kem_ct.is_some() { 0x03 } else { 0x01 }];
                 out.extend_from_slice(sender);
                 out.extend_from_slice(eph_pub);
                 out.extend_from_slice(signature);
                 out.extend_from_slice(&opk_id.to_be_bytes());
                 out.extend_from_slice(&header.encode());
                 out.extend_from_slice(ciphertext);
+                if let Some(ct) = kem_ct {
+                    out.extend_from_slice(ct);
+                }
                 out
             }
             Self::Data { sender, header, ciphertext } => {
@@ -150,7 +170,15 @@ impl EngineMessage {
 
     pub fn parse(bytes: &[u8]) -> Result<Self, EngineError> {
         match bytes.first().copied() {
-            Some(0x01) if bytes.len() >= 177 => {
+            Some(0x01) | Some(0x03) => {
+                // Trame commune 0x01/0x03 : la 0x03 ajoute le ciphertext
+                // ML-KEM-768 (X3DH hybride PQXDH) après les octets fixes.
+                let kem_len =
+                    if bytes[0] == 0x03 { Some(prekeys::KEM_CT_BYTES) } else { None };
+                let fixed = 177 + kem_len.unwrap_or(0);
+                if bytes.len() < fixed {
+                    return Err(EngineError::Malformed);
+                }
                 let mut sender = [0u8; 32];
                 sender.copy_from_slice(&bytes[1..33]);
                 let mut eph_pub = [0u8; 32];
@@ -159,7 +187,15 @@ impl EngineMessage {
                 signature.copy_from_slice(&bytes[65..129]);
                 let opk_id = u64::from_be_bytes(bytes[129..137].try_into().expect("8 octets"));
                 let header = Header::decode(&bytes[137..177]).ok_or(EngineError::Malformed)?;
-                Ok(Self::SessionRequest { sender, eph_pub, signature, opk_id, header, ciphertext: bytes[177..].to_vec() })
+                let (kem_ct, ciphertext) = match kem_len {
+                    Some(n) => {
+                        let mut ct = [0u8; prekeys::KEM_CT_BYTES];
+                        ct.copy_from_slice(&bytes[177..177 + n]);
+                        (Some(ct), &bytes[177 + n..])
+                    }
+                    None => (None, &bytes[177..]),
+                };
+                Ok(Self::SessionRequest { sender, eph_pub, signature, opk_id, kem_ct, header, ciphertext: ciphertext.to_vec() })
             }
             Some(0x02) if bytes.len() >= 73 => {
                 let mut sender = [0u8; 32];
@@ -180,6 +216,10 @@ pub struct DringEngine {
     /// répondeur (spéc Signal). Rotation périodique à prévoir (TODO).
     signed_prekey: keys::DhKeyPair,
     signed_prekey_signature: [u8; 64],
+    /// KEM ML-KEM-768 associé à la SPK (X3DH hybride PQXDH, feature
+    /// "pq") : clé privée en mémoire, clé publique signée dans le bundle.
+    #[cfg(feature = "pq")]
+    kem_spk: pqx::KemSpk,
     /// One-Time PreKeys : consommées à la première session, rechargées en
     /// lot quand le stock tombe à zéro.
     one_time: HashMap<u64, keys::DhKeyPair>,
@@ -238,9 +278,20 @@ impl DringEngine {
         let next_id = u64::from_be_bytes(pub_bytes[..8].try_into().expect("8 bytes"));
         let next_prekey_id =
             u64::from_be_bytes(pub_bytes[8..16].try_into().expect("8 bytes")) | 1;
-        // Signed PreKey signée par l'identité (spéc Signal, section 3).
+        // Signed PreKey signée par l'identité (spéc Signal, section 3). En
+        // PQXDH (feature "pq"), la signature couvre aussi la clé KEM.
         let signed_prekey = keys::DhKeyPair::generate();
-        let signed_prekey_signature = identity.sign(&signed_prekey.public_bytes()).to_bytes();
+        #[cfg(feature = "pq")]
+        let kem_spk = pqx::generate();
+        #[cfg(feature = "pq")]
+        let spk_material = {
+            let mut material = signed_prekey.public_bytes().to_vec();
+            material.extend_from_slice(&kem_spk.ek);
+            material
+        };
+        #[cfg(not(feature = "pq"))]
+        let spk_material = signed_prekey.public_bytes().to_vec();
+        let signed_prekey_signature = identity.sign(&spk_material).to_bytes();
         // Lot initial de One-Time PreKeys.
         let mut one_time = HashMap::new();
         for offset in 0..prekeys::ONE_TIME_PREKEY_BATCH as u64 {
@@ -251,6 +302,8 @@ impl DringEngine {
             dh_static,
             signed_prekey,
             signed_prekey_signature,
+            #[cfg(feature = "pq")]
+            kem_spk,
             one_time,
             next_prekey_id: next_prekey_id + prekeys::ONE_TIME_PREKEY_BATCH as u64,
             contacts: HashMap::new(),
@@ -285,14 +338,21 @@ impl DringEngine {
     pub fn bundle(&self) -> IdentityBundle {
         let dh_static = self.dh_static.public_bytes();
         let signature = self.identity.sign(&dh_static).to_bytes();
+        let signed_prekey = self.signed_prekey.public_bytes();
+        #[cfg(feature = "pq")]
+        let kem_spk = Some(self.kem_spk.ek);
+        #[cfg(not(feature = "pq"))]
+        let kem_spk = None;
         if self.one_time.is_empty() {
             // Lot épuisé : bundle sans OPK (X3DH reste défini, DH1-DH3).
             return IdentityBundle {
                 identity: self.identity.public_bytes(),
                 dh_static,
                 signature,
-                signed_prekey: self.signed_prekey.public_bytes(),
+                signed_prekey,
                 signed_prekey_signature: self.signed_prekey_signature,
+                #[cfg(feature = "pq")]
+                kem_spk,
                 one_time_prekey: None,
             };
         }
@@ -301,8 +361,10 @@ impl DringEngine {
             identity: self.identity.public_bytes(),
             dh_static,
             signature,
-            signed_prekey: self.signed_prekey.public_bytes(),
+            signed_prekey,
             signed_prekey_signature: self.signed_prekey_signature,
+            #[cfg(feature = "pq")]
+            kem_spk,
             one_time_prekey: Some((pair.public_bytes(), id)),
         }
     }
@@ -316,13 +378,22 @@ impl DringEngine {
         }
         let spk_signature =
             ed25519_dalek::Signature::from_bytes(&bundle.signed_prekey_signature);
-        if !keys::IdentityKeyPair::verify(&bundle.identity, &bundle.signed_prekey, &spk_signature) {
+        // La signature de la SPK couvre aussi la clé KEM (PQXDH) : les
+        // deux sont authentifiées ensemble par l'identité du pair.
+        let mut spk_material = bundle.signed_prekey.to_vec();
+        #[cfg(feature = "pq")]
+        if let Some(kem) = bundle.kem_spk {
+            spk_material.extend_from_slice(&kem);
+        }
+        if !keys::IdentityKeyPair::verify(&bundle.identity, &spk_material, &spk_signature) {
             return Err(EngineError::Authentication);
         }
         let contact = Contact {
             identity: bundle.identity,
             dh_static: bundle.dh_static,
             signed_prekey: bundle.signed_prekey,
+            #[cfg(feature = "pq")]
+            kem_spk: bundle.kem_spk,
             one_time_prekey: bundle.one_time_prekey,
         };
         self.contacts.insert(bundle.identity, contact);
@@ -404,12 +475,47 @@ impl DringEngine {
                 Some((pub_key, id)) => (Some(pub_key), id),
                 None => (None, prekeys::NO_ONE_TIME_PREKEY),
             };
-            let sk = prekeys::shared_secret(
-                &self.dh_static,
-                &eph,
-                &contact.dh_static,
-                &contact.signed_prekey,
-                opk.as_ref(),
+            // X3DH hybride (PQXDH) : encapsulation ML-KEM contre la clé
+            // KEM de la SPK du contact, secret mélangé aux DH dans le
+            // HKDF. Repli : bundle sans clé KEM -> X3DH classique (0x01).
+            #[cfg(feature = "pq")]
+            let (kem_ct, sk) = match contact.kem_spk {
+                Some(kem_ek) => {
+                    let (ct, ss) =
+                        pqx::encapsulate(&kem_ek).map_err(|_| EngineError::Crypto)?;
+                    (
+                        Some(ct),
+                        prekeys::shared_secret_pq(
+                            &self.dh_static,
+                            &eph,
+                            &contact.dh_static,
+                            &contact.signed_prekey,
+                            opk.as_ref(),
+                            &ss,
+                        ),
+                    )
+                }
+                None => (
+                    None,
+                    prekeys::shared_secret(
+                        &self.dh_static,
+                        &eph,
+                        &contact.dh_static,
+                        &contact.signed_prekey,
+                        opk.as_ref(),
+                    ),
+                ),
+            };
+            #[cfg(not(feature = "pq"))]
+            let (kem_ct, sk) = (
+                None,
+                prekeys::shared_secret(
+                    &self.dh_static,
+                    &eph,
+                    &contact.dh_static,
+                    &contact.signed_prekey,
+                    opk.as_ref(),
+                ),
             );
             let mut session = Session::init_alice(&sk, contact.signed_prekey);
             let (header, ciphertext) = session.encrypt(plaintext, &[]).map_err(|_| EngineError::Crypto)?;
@@ -427,6 +533,7 @@ impl DringEngine {
                 eph_pub: eph.public_bytes(),
                 signature: self.identity.sign(&eph.public_bytes()).to_bytes(),
                 opk_id,
+                kem_ct,
                 header,
                 ciphertext,
             }
@@ -457,7 +564,7 @@ impl DringEngine {
         }
         let message = EngineMessage::parse(&envelope.ciphertext)?;
         let (sender, plaintext) = match message {
-            EngineMessage::SessionRequest { sender, eph_pub, signature, opk_id, header, ciphertext } => {
+            EngineMessage::SessionRequest { sender, eph_pub, signature, opk_id, kem_ct, header, ciphertext } => {
                 let signature = ed25519_dalek::Signature::from_bytes(&signature);
                 if !keys::IdentityKeyPair::verify(&sender, &eph_pub, &signature) {
                     return Err(EngineError::Authentication);
@@ -476,13 +583,42 @@ impl DringEngine {
                     }
                     Some(pair)
                 };
-                let sk = prekeys::respond(
-                    &self.dh_static,
-                    &self.signed_prekey,
-                    &contact.dh_static,
-                    &eph_pub,
-                    opk.as_ref(),
-                );
+                // X3DH hybride (PQXDH) : décapsulation ML-KEM puis mélange
+                // du secret KEM aux DH. Sans feature pq : refus propre.
+                #[cfg(feature = "pq")]
+                let sk = match kem_ct {
+                    Some(ct) => {
+                        let ss = pqx::decapsulate(&self.kem_spk.dk, &ct);
+                        prekeys::respond_pq(
+                            &self.dh_static,
+                            &self.signed_prekey,
+                            &contact.dh_static,
+                            &eph_pub,
+                            opk.as_ref(),
+                            &ss,
+                        )
+                    }
+                    None => prekeys::respond(
+                        &self.dh_static,
+                        &self.signed_prekey,
+                        &contact.dh_static,
+                        &eph_pub,
+                        opk.as_ref(),
+                    ),
+                };
+                #[cfg(not(feature = "pq"))]
+                let sk = {
+                    if kem_ct.is_some() {
+                        return Err(EngineError::PqUnsupported);
+                    }
+                    prekeys::respond(
+                        &self.dh_static,
+                        &self.signed_prekey,
+                        &contact.dh_static,
+                        &eph_pub,
+                        opk.as_ref(),
+                    )
+                };
                 let mut session = Session::init_bob(&sk, self.signed_prekey.clone());
                 let plaintext = session.decrypt(&header, &ciphertext, &[]).map_err(|_| EngineError::Crypto)?;
                 self.sessions.insert(sender, session);
@@ -935,5 +1071,53 @@ mod tests {
         assert_eq!(view.group_id, gid);
         assert_eq!(view.sender, alice.identity());
         assert_eq!(view.text, b"apres restauration");
+    }
+
+    // ------------------------------------------------------------------
+    // X3DH hybride post-quantique (PQXDH, feature "pq").
+    // ------------------------------------------------------------------
+
+    #[cfg(feature = "pq")]
+    #[test]
+    fn pqx_hybrid_session_roundtrip() {
+        let (mut alice, mut bob) = linked_pair();
+        // Le bundle annonce la clé KEM : la SessionRequest passe en 0x03.
+        assert!(bob.bundle().kem_spk.is_some());
+        let envelope = alice.send(&bob.identity(), b"salut pq", 1000).unwrap();
+        assert_eq!(envelope.ciphertext[0], 0x03);
+        bob.receive(&envelope, 1000).unwrap();
+        assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"salut pq");
+        // Réponse Data classique sur la session hybride.
+        let reply = bob.send(&alice.identity(), b"ok", 1001).unwrap();
+        assert_eq!(reply.ciphertext[0], 0x02);
+        alice.receive(&reply, 1001).unwrap();
+        assert_eq!(alice.pending_messages(1001)[0].ciphertext, b"ok");
+    }
+
+    #[cfg(feature = "pq")]
+    #[test]
+    fn pqx_tampered_kem_ciphertext_rejected() {
+        let (mut alice, mut bob) = linked_pair();
+        let mut envelope = alice.send(&bob.identity(), b"pq", 1000).unwrap();
+        // Ciphertext ML-KEM falsifié (octets 177..1265) : rejet implicite,
+        // le secret dérivé diffère et l'authentification du message échoue.
+        envelope.ciphertext[200] ^= 0xFF;
+        assert!(matches!(bob.receive(&envelope, 1000), Err(EngineError::Crypto)));
+    }
+
+    #[cfg(feature = "pq")]
+    #[test]
+    fn pqx_contact_without_kem_falls_back_to_classical() {
+        // Bundle ancien (sans clé KEM) : X3DH classique, wire 0x01.
+        let mut alice = DringEngine::new();
+        let mut bob = DringEngine::new();
+        let mut bob_bundle = bob.bundle();
+        bob_bundle.kem_spk = None;
+        alice.add_contact(bob_bundle).expect("bundle");
+        bob.add_contact(alice.bundle()).expect("bundle");
+        let envelope = alice.send(&bob.identity(), b"classique", 1000).unwrap();
+        assert_eq!(envelope.ciphertext[0], 0x01);
+        bob.receive(&envelope, 1000).unwrap();
+        assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"classique");
     }
 }
