@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import QRCode from 'qrcode';
   import { THEMES, THEME_LABELS, type Mode } from '$lib/themes';
   import { applyMode, mode, peerId, relayPubkey, relayUrl, remotePeerId, signalBase, theme } from '$lib/stores';
   import { createDemoBridge } from '$lib/bridge/demo';
@@ -9,7 +8,7 @@
   import { RelayClient, envelopeIdFromHex, type RelayStatus } from '$lib/transport/relay';
   import { P2PClient, type P2pStatus } from '$lib/transport/webrtc';
   import { BleClient, bleSupported, type BleStatus } from '$lib/transport/ble';
-  import { bundleToPayload, parseBundlePayload } from '$lib/qr';
+  import { parseBundleJson, parseBundlePayload } from '$lib/qr';
   import { kvGet, kvSet } from '$lib/storage';
 
   /** Entrée d'historique : sender pour le côté de la bulle, peer pour le fil. */
@@ -70,6 +69,7 @@
   let contactSpkSig = '';
   let contactOpk = '';
   let contactOpkId = '';
+  let contactKem = '';
   let pastePayload = '';
   let contacts: SavedContact[] = [];
   let history: HistoryEntry[] = [];
@@ -82,10 +82,6 @@
   let devices: SavedContact[] = [];
   let devicePayload = '';
   let deviceBundle: IdentityBundleJson | null = null;
-
-  // QR de mon bundle public.
-  let qrDataUrl = '';
-  let bundlePayload = '';
 
   // Transport relais (protocole 0x10-0x12, enveloppes E2EE).
   let relay: RelayClient | null = null;
@@ -103,13 +99,6 @@
   let bleStatus: BleStatus = 'disconnected';
   let bleTimer: ReturnType<typeof setInterval> | null = null;
   let bleMtu = 0;
-
-  // Scan de QR (API BarcodeDetector, Chrome/Edge/Android).
-  let scanning = false;
-  let videoEl: HTMLVideoElement | null = null;
-  let scanStream: MediaStream | null = null;
-  let scanTimer: ReturnType<typeof setInterval> | null = null;
-  const scanSupported = typeof window !== 'undefined' && 'BarcodeDetector' in window;
 
   /** Fil visible : messages du contact ou du groupe actif, dans l'ordre. */
   $: thread = activeGroup
@@ -405,13 +394,9 @@
     media.addEventListener('change', () => {
       if ($mode === 'system') applyMode('system');
     });
-    // QR du bundle public (format dring:v1:).
-    bundlePayload = bundleToPayload(bridge.myBundle(engine));
-    qrDataUrl = await QRCode.toDataURL(bundlePayload, { width: 240, margin: 1, errorCorrectionLevel: 'L' });
   });
 
   onDestroy(() => {
-    stopScan();
     stopPolling();
     stopP2pPolling();
     stopBlePolling();
@@ -427,10 +412,11 @@
 
   // ---- Ajout de contact (bundle collé ou scanné) ---------------------------
 
-  function applyPayload(payload: string) {
-    const bundle = parseBundlePayload(payload);
+  function applyPayload(text: string) {
+    // JSON d'abord (dring:v3), payload QR dring:v1/v2 ensuite.
+    const bundle = parseBundleJson(text) ?? parseBundlePayload(text);
     if (!bundle) {
-      contactError = 'Bundle invalide : payload dring:v1/v2 attendu.';
+      contactError = 'Bundle invalide : JSON ou payload dring:v1/v2 attendu.';
       return false;
     }
     contactIdentity = bundle.identity;
@@ -440,6 +426,7 @@
     contactSpkSig = bundle.signedPrekeySignature ?? '';
     contactOpk = bundle.oneTimePrekey ?? '';
     contactOpkId = bundle.oneTimePrekeyId ?? '';
+    contactKem = bundle.kemSpk ?? '';
     contactError = '';
     return true;
   }
@@ -462,7 +449,8 @@
         contactSpk.trim() || null,
         contactSpkSig.trim() || null,
         contactOpk.trim() || null,
-        contactOpkId.trim() || null
+        contactOpkId.trim() || null,
+        contactKem.trim() || null
       );
       const contact: SavedContact = {
         label: shortHex(identity),
@@ -473,13 +461,14 @@
           signedPrekey: contactSpk.trim() || undefined,
           signedPrekeySignature: contactSpkSig.trim() || undefined,
           oneTimePrekey: contactOpk.trim() || undefined,
-          oneTimePrekeyId: contactOpkId.trim() || undefined
+          oneTimePrekeyId: contactOpkId.trim() || undefined,
+          kemSpk: contactKem.trim() || undefined
         }
       };
       contacts = [...contacts, contact];
       void kvSet('contacts', contacts);
       activeContact = identity;
-      contactIdentity = contactDh = contactSig = contactSpk = contactSpkSig = contactOpk = contactOpkId = pastePayload = '';
+      contactIdentity = contactDh = contactSig = contactSpk = contactSpkSig = contactOpk = contactOpkId = contactKem = pastePayload = '';
     } catch (e) {
       contactError = 'Bundle invalide : ' + (e as Error).message;
     }
@@ -488,9 +477,10 @@
   // ---- Appareils liés (synchro multi-appareils) ----------------------------
 
   function onDevicePaste() {
-    deviceBundle = devicePayload.trim() ? parseBundlePayload(devicePayload) : null;
-    if (devicePayload.trim() && !deviceBundle) {
-      contactError = 'Appareil : payload dring:v1/v2 attendu.';
+    const text = devicePayload.trim();
+    deviceBundle = text ? (parseBundleJson(text) ?? parseBundlePayload(text)) : null;
+    if (text && !deviceBundle) {
+      contactError = 'Appareil : bundle JSON ou payload dring:v1/v2 attendu.';
     }
   }
 
@@ -506,7 +496,8 @@
         deviceBundle.signedPrekey ?? null,
         deviceBundle.signedPrekeySignature ?? null,
         deviceBundle.oneTimePrekey ?? null,
-        deviceBundle.oneTimePrekeyId ?? null
+        deviceBundle.oneTimePrekeyId ?? null,
+        deviceBundle.kemSpk ?? null
       );
       devices = [...devices, { label: shortHex(deviceBundle.identity), bundle: deviceBundle }];
       void kvSet('devices', devices);
