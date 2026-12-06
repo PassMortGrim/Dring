@@ -50,8 +50,7 @@ AEAD et hachage inchangés dans toutes les suites : AES-256-GCM, HKDF-SHA256.
 ### Clés de nœuds ML-KEM déterministes (le cœur du problème)
 
 L'arbre v1 dérive chaque clé publique HPKE du secret de nœud (32 o) :
-`node_pk = X25519(path_expand(secret))`. Une clé ML-KEM ne se dérive pas
-d'un secret par un simple scalme, MAIS ml-kem 0.2.3 expose
+`node_pk = X25519(path_expand(secret))`. Une clé ML-KEM n'est pas une image scalaire du secret, MAIS ml-kem 0.2.3 expose
 `KemCore::generate_deterministic(d, z)` (crate feature `deterministic`,
 dépendance renommée `ml-kem-det` pour ne pas activer `deterministic` pour
 `pq`) :
@@ -76,9 +75,8 @@ dépendance renommée `ml-kem-det` pour ne pas activer `deterministic` pour
 
 - Champ `cipher_suite` (u8) en tête de l'encodage.
 - Suite 1 : + champ `kem_pk` (1184 o). La clé HPKE X25519 (hpke_pk) reste
-  présente (les 32 premiers octets de l'arbre classique restent utiles au
-  welcome? NON : suite PQ => seule kem_pk est utilisée ; hpke_pk conservé
-  pour compat d'encodage, ignoré en suite 1/2).
+  encodée pour la stabilité du format, mais n'est pas utilisée en suite 1/2 :
+  seul kem_pk sert aux encapsulations de l'arbre.
 - Suites 2 : + `mldsa_pk` (1952 o) ; la signature Ed25519 couvre le même
   matériau qu'en v1, la signature ML-DSA (3309 o) couvre le même encodage
   ; les DEUX doivent vérifier (verify/rejette sinon).
