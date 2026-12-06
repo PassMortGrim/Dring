@@ -517,43 +517,6 @@
     }
   }
 
-  async function scanQR() {
-    if (!scanSupported || !videoEl) return;
-    try {
-      scanStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' }
-      });
-      videoEl.srcObject = scanStream;
-      scanning = true;
-      const detector = new (window as any).BarcodeDetector({ formats: ['qr_code'] });
-      scanTimer = setInterval(async () => {
-        if (!videoEl) return;
-        try {
-          const codes = await detector.detect(videoEl);
-          if (codes.length > 0 && codes[0].rawValue) {
-            const payload = codes[0].rawValue;
-            stopScan();
-            applyPayload(payload);
-          }
-        } catch {
-          // image pas encore prête : image suivante
-        }
-      }, 300);
-    } catch (e) {
-      contactError = 'Caméra indisponible : ' + (e as Error).message;
-    }
-  }
-
-  function stopScan() {
-    if (scanTimer) clearInterval(scanTimer);
-    scanTimer = null;
-    scanning = false;
-    if (scanStream) {
-      scanStream.getTracks().forEach((track) => track.stop());
-      scanStream = null;
-    }
-  }
-
   // ---- Transport relais : messagerie distante via le serveur ---------------
 
   const relayLabels: Record<RelayStatus, string> = {
@@ -780,7 +743,7 @@
   }
 
   function copyBundle() {
-    if (navigator.clipboard) navigator.clipboard.writeText(bundlePayload);
+    if (navigator.clipboard) navigator.clipboard.writeText(bundleJson);
   }
 
   $: engineLabel = restored
@@ -800,10 +763,15 @@
     <section>
       <h2>Mon identité</h2>
       <code class="identity">{myIdentity || 'initialisation…'}</code>
-      {#if qrDataUrl}
-        <img class="qr" src={qrDataUrl} alt="QR code de mon bundle public Dring" />
-      {/if}
-      <button on:click={copyBundle}>Copier mon bundle (dring:v1)</button>
+      <textarea
+        class="bundle-share"
+        rows="6"
+        readonly
+        value={bundleJson}
+        aria-label="Mon bundle public (JSON)"
+        style="width: 100%; resize: vertical; font-size: 0.72rem; font-family: monospace;"
+      ></textarea>
+      <button on:click={copyBundle}>Copier mon bundle (JSON)</button>
     </section>
 
     <section>
@@ -821,19 +789,15 @@
         {/each}
       </ul>
       <details>
-        <summary>Ajouter un contact (QR ou bundle)</summary>
-        <input
-          placeholder="Coller un bundle dring:v1:…"
+        <summary>Ajouter un contact (bundle JSON)</summary>
+        <textarea
+          class="bundle-share"
+          rows="6"
+          placeholder="Coller le bundle JSON du contact (ou un payload dring:v1/v2)"
           bind:value={pastePayload}
           on:input={onPaste}
-        />
-        {#if scanSupported}
-          <button on:click={scanQR}>Scanner un QR</button>
-        {/if}
-        {#if scanning}
-          <video class="scanner" bind:this={videoEl} autoplay muted playsinline></video>
-          <button on:click={stopScan}>Arrêter le scan</button>
-        {/if}
+          style="width: 100%; resize: vertical; font-size: 0.72rem; font-family: monospace;"
+        ></textarea>
         <input placeholder="identité Ed25519 (hex 64)" bind:value={contactIdentity} />
         <input placeholder="clé X25519 statique (hex 64)" bind:value={contactDh} />
         <input placeholder="signature (hex 128)" bind:value={contactSig} />
@@ -856,11 +820,14 @@
         </ul>
         <details>
           <summary>Lier un appareil (son bundle)</summary>
-          <input
-            placeholder="Coller le bundle dring:v1:…"
+          <textarea
+            class="bundle-share"
+            rows="6"
+            placeholder="Coller le bundle JSON de l'appareil (ou un payload dring:v1/v2)"
             bind:value={devicePayload}
             on:input={onDevicePaste}
-          />
+            style="width: 100%; resize: vertical; font-size: 0.72rem; font-family: monospace;"
+          ></textarea>
           <button on:click={addDevice}>Lier</button>
         </details>
         <p class="muted-note">

@@ -59,6 +59,9 @@ export interface IdentityBundleJson {
   /** Signed PreKey publique, signée par l'identité (format dring:v2). */
   signedPrekey?: string;
   signedPrekeySignature?: string;
+  /** Clé d'encapsulation ML-KEM-768 associée à la Signed PreKey
+   * (format dring:v3, PQXDH) ; absente d'un bundle classique. */
+  kemSpk?: string | null;
   /** One-Time PreKey proposée (publique) + identifiant décimal (chaîne). */
   oneTimePrekey?: string | null;
   oneTimePrekeyId?: string | null;
@@ -85,7 +88,8 @@ export interface DringBridge {
     signedPrekey?: string | null,
     signedPrekeySignature?: string | null,
     oneTimePrekey?: string | null,
-    oneTimePrekeyId?: string | null
+    oneTimePrekeyId?: string | null,
+    kemSpk?: string | null
   ): void;
   /** Chiffre et met en file ; renvoie l'enveloppe (hex) à transmettre. */
   send(handle: EngineHandle, peerIdentity: string, text: string): string;

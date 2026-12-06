@@ -7,6 +7,10 @@
 //   (hexadécimal ; one_time_prekey = 64 zéros si le lot est épuisé,
 //    identifiant OPK en hexadécimal 16 caractères)
 // Format v1 (ancien, sans prekeys) : encore lisible, sans Signed PreKey.
+//
+// Depuis PQXDH (dring:v3), le bundle contient une clé KEM de 1184 octets :
+// il ne tient plus dans un QR code. Le partage se fait par JSON
+// (copier/coller ou fichier) ; les payloads dring:v1/v2 restent acceptés.
 
 import type { IdentityBundleJson } from './bridge/types';
 
@@ -59,4 +63,28 @@ export function parseBundlePayload(payload: string): IdentityBundleJson | null {
     oneTimePrekey: hasOpk ? opkHex : null,
     oneTimePrekeyId: hasOpk ? BigInt('0x' + opkIdHex).toString() : null
   };
+}
+
+/** Sérialise un bundle en JSON (format d'échange v3 : le QR est trop
+ * petit pour contenir la clé KEM de 1184 octets). */
+export function bundleToJson(bundle: IdentityBundleJson): string {
+  return JSON.stringify(bundle);
+}
+
+/** Lit un bundle JSON ; renvoie null si le texte n'en est pas un.
+ * Les payloads dring:v1/v2 restent lisibles via parseBundlePayload. */
+export function parseBundleJson(text: string): IdentityBundleJson | null {
+  try {
+    const v = JSON.parse(text) as Partial<IdentityBundleJson>;
+    if (
+      typeof v.identity === 'string' &&
+      typeof v.dhStatic === 'string' &&
+      typeof v.signature === 'string'
+    ) {
+      return v as IdentityBundleJson;
+    }
+  } catch {
+    // pas du JSON : tenter parseBundlePayload
+  }
+  return null;
 }
