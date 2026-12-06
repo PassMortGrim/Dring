@@ -448,6 +448,7 @@ impl<'a> Reader<'a> {
             Err(MlsError::BadBlob)
         }
     }
+}
 
 struct Commit {
     suite: u8,
@@ -1067,6 +1068,7 @@ impl MlsGroup {
 
     pub fn leaf_count(&self) -> usize {
         (self.tree.len() + 1).div_ceil(2)
+    }
 
     /// Ciphersuite du groupe (0 classique, 1 PQ, 2 PQ + ML-DSA).
     pub fn suite(&self) -> u8 {
@@ -1082,6 +1084,7 @@ impl MlsGroup {
                 _ => None,
             })
             .collect()
+    }
 
     // ------------------------------------------------------------------
     // Mécanique interne
@@ -1527,4 +1530,5 @@ mod tests {
         // Le commit légitime reste applicable.
         assert!(matches!(g1.apply_commit(&commit), Ok(_)));
     }
+}
 }
