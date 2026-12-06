@@ -195,7 +195,7 @@ impl EngineMessage {
                 // La signature ML-DSA de l'éphémère suit la signature
                 // Ed25519, avant l'identifiant d'OPK (trames 0x04/0x05).
                 if let Some(sig) = mldsa_signature {
-                    out.extend_from_slice(&sig);
+                    out.extend_from_slice(sig);
                 }
                 out.extend_from_slice(&opk_id.to_be_bytes());
                 out.extend_from_slice(&header.encode());
