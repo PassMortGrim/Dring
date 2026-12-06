@@ -366,9 +366,9 @@ pub mod pqsuite {
     //! une clé de wrap dérivée du secret KEM (même schedule que la HPKE
     //! classique, info de suite différente).
     use hkdf::Hkdf;
-    use ml_kem_det::array::Array;
-    use ml_kem_det::kem::{Decapsulate, Encapsulate};
-    use ml_kem_det::{EncodedSizeUser, KemCore, MlKem768};
+    use ml_kem::array::Array;
+    use ml_kem::kem::{Decapsulate, Encapsulate};
+    use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
     use rand_core::CryptoRng;
     use sha2::Sha256;
 
@@ -394,8 +394,8 @@ pub mod pqsuite {
     }
 
     fn keypair_of(secret: &[u8; 32]) -> (Dk, Ek) {
-        let d: ml_kem_det::B32 = seed_of(secret, NODE_D_INFO).into();
-        let z: ml_kem_det::B32 = seed_of(secret, NODE_Z_INFO).into();
+        let d: ml_kem::B32 = seed_of(secret, NODE_D_INFO).into();
+        let z: ml_kem::B32 = seed_of(secret, NODE_Z_INFO).into();
         MlKem768::generate_deterministic(&d, &z)
     }
 
