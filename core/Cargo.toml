@@ -23,6 +23,10 @@ libp2p = ["dep:libp2p", "net"]
 # Optionnel : les bindings (WASM/mobiles) l'activeront quand leurs ponts
 # sérialiseront le champ kem_spk du bundle.
 pq = ["dep:ml-kem"]
+# pqsig : signatures hybrides Ed25519 + ML-DSA-65 (FIPS 204, catégorie
+# NIST 3, cohérente avec ML-KEM-768). Deux signatures exigées dès que le
+# bundle annonce une clé ML-DSA (pas de repli silencieux vers Ed25519).
+pqsig = ["dep:ml-dsa"]
 
 [dependencies]
 aes-gcm = "0.10"
@@ -35,6 +39,7 @@ libp2p = { version = "0.54", optional = true, features = [
     "tokio", "tcp", "noise", "yamux", "gossipsub", "macros", "mdns",
     "kad",
 ] }
+ml-dsa = { version = "0.1.2", optional = true, default-features = false, features = ["alloc", "zeroize"] }
 ml-kem = { version = "0.2.3", optional = true, features = ["zeroize"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }

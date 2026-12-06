@@ -24,6 +24,10 @@ pub const KEM_PK_BYTES: usize = 1184;
 pub const KEM_CT_BYTES: usize = 1088;
 /// Taille encodée de la clé de décapsulation ML-KEM-768 (FIPS 203).
 pub const KEM_DK_BYTES: usize = 2400;
+/// Taille de la clé publique ML-DSA-65 encodée (FIPS 204, feature "pqsig").
+pub const MLDSA_PK_BYTES: usize = 1952;
+/// Taille d'une signature ML-DSA-65 encodée (FIPS 204, feature "pqsig").
+pub const MLDSA_SIG_BYTES: usize = 3309;
 
 /// SK X3DH côté initiateur (Alice) : IKa = clé statique X25519 locale,
 /// EKa = éphémère locale ; SPKb / OPKb = clés publiques du bundle du pair.

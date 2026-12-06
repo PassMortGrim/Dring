@@ -7,4 +7,6 @@ pub mod prekeys;
 pub mod safety;
 #[cfg(feature = "pq")]
 pub mod pqx;
+#[cfg(feature = "pqsig")]
+pub mod pqsig;
 pub mod ratchet;

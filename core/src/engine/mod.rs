@@ -1153,9 +1153,13 @@ mod tests {
     #[test]
     fn pqx_hybrid_session_roundtrip() {
         let (mut alice, mut bob) = linked_pair();
-        // Le bundle annonce la clé KEM : la SessionRequest passe en 0x03.
+        // Le bundle annonce la clé KEM : la SessionRequest passe en 0x03
+        // (0x04 avec signatures hybrides, feature "pqsig").
         assert!(bob.bundle().kem_spk.is_some());
         let envelope = alice.send(&bob.identity(), b"salut pq", 1000).unwrap();
+        #[cfg(feature = "pqsig")]
+        assert_eq!(envelope.ciphertext[0], 0x04);
+        #[cfg(not(feature = "pqsig"))]
         assert_eq!(envelope.ciphertext[0], 0x03);
         bob.receive(&envelope, 1000).unwrap();
         assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"salut pq");
@@ -1171,9 +1175,13 @@ mod tests {
     fn pqx_tampered_kem_ciphertext_rejected() {
         let (mut alice, mut bob) = linked_pair();
         let mut envelope = alice.send(&bob.identity(), b"pq", 1000).unwrap();
-        // Ciphertext ML-KEM de la SPK falsifié (il suit l'en-tête hybride,
-        // 137 + 1225 = 1362..2450) : rejet implicite, le secret dérivé
-        // diffère et l'authentification du message échoue.
+        // Ciphertext ML-KEM de la SPK falsifié (il suit l'en-tête hybride :
+        // 137 + 1225 = 1362..2450, ou 1446 + 1225 = 2671..3759 avec la
+        // signature ML-DSA de la trame 0x04) : rejet implicite, le secret
+        // dérivé diffère et l'authentification du message échoue.
+        #[cfg(feature = "pqsig")]
+        envelope.ciphertext[2700] ^= 0xFF;
+        #[cfg(not(feature = "pqsig"))]
         envelope.ciphertext[1400] ^= 0xFF;
         assert!(matches!(bob.receive(&envelope, 1000), Err(EngineError::Crypto)));
     }
@@ -1187,6 +1195,16 @@ mod tests {
         let mut bob = DringEngine::new();
         let mut bob_bundle = bob.bundle();
         bob_bundle.kem_spk = None;
+        // Un client d'avant PQXDH n'a pas non plus de clé ML-DSA : sans ce
+        // retrait, la règle « deux signatures exigées » refuserait le
+        // bundle (la signature ML-DSA de la SPK ne couvrirait plus le
+        // même matériau une fois la clé KEM retirée).
+        #[cfg(feature = "pqsig")]
+        {
+            bob_bundle.mldsa_pk = None;
+            bob_bundle.mldsa_signature = None;
+            bob_bundle.mldsa_spk_signature = None;
+        }
         let bob_identity = keys::IdentityKeyPair::from_secret(bob.identity_secret_bytes());
         bob_bundle.signed_prekey_signature =
             bob_identity.sign(&bob_bundle.signed_prekey).to_bytes();
@@ -1196,6 +1214,74 @@ mod tests {
         assert_eq!(envelope.ciphertext[0], 0x01);
         bob.receive(&envelope, 1000).unwrap();
         assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"classique");
+    }
+
+    #[cfg(feature = "pqsig")]
+    #[test]
+    fn pqsig_hybrid_session_roundtrip() {
+        let (mut alice, mut bob) = linked_pair();
+        // Le bundle annonce la clé ML-DSA : la SessionRequest porte les
+        // deux signatures (0x04 avec KEM, 0x05 sinon).
+        assert!(bob.bundle().mldsa_pk.is_some());
+        let envelope = alice.send(&bob.identity(), b"salut hybride", 1000).unwrap();
+        assert_eq!(envelope.ciphertext[0], 0x04);
+        bob.receive(&envelope, 1000).unwrap();
+        assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"salut hybride");
+        // Réponse Data classique sur la session hybride.
+        let reply = bob.send(&alice.identity(), b"ok", 1001).unwrap();
+        assert_eq!(reply.ciphertext[0], 0x02);
+        alice.receive(&reply, 1001).unwrap();
+        assert_eq!(alice.pending_messages(1001)[0].ciphertext, b"ok");
+    }
+
+    #[cfg(feature = "pqsig")]
+    #[test]
+    fn pqsig_downgraded_signature_rejected() {
+        // Un attaquant retire la signature ML-DSA d'une trame 0x04 pour
+        // la faire passer en 0x03 : le répondeur connaît une clé ML-DSA
+        // pour l'expéditeur, la règle « deux signatures exigées » refuse.
+        let (mut alice, mut bob) = linked_pair();
+        let mut envelope = alice.send(&bob.identity(), b"pq", 1000).unwrap();
+        assert_eq!(envelope.ciphertext[0], 0x04);
+        let mldsa_len = prekeys::MLDSA_SIG_BYTES;
+        let mut downgraded = vec![0x03];
+        downgraded.extend_from_slice(&envelope.ciphertext[1..129]);
+        downgraded.extend_from_slice(&envelope.ciphertext[129 + mldsa_len..]);
+        envelope.ciphertext = downgraded;
+        assert!(matches!(
+            bob.receive(&envelope, 1000),
+            Err(EngineError::Authentication)
+        ));
+    }
+
+    #[cfg(feature = "pqsig")]
+    #[test]
+    fn pqsig_invalid_mldsa_bundle_rejected() {
+        // Bundle avec clé ML-DSA mais signature ML-DSA falsifiée : refus
+        // à l'ajout du contact (deux signatures exigées).
+        let mut alice = DringEngine::new();
+        let mut bundle = DringEngine::new().bundle();
+        let sig = bundle.mldsa_signature.expect("bundle hybride");
+        let mut bad = sig;
+        bad[10] ^= 0xFF;
+        bundle.mldsa_signature = Some(bad);
+        assert!(matches!(
+            alice.add_contact(bundle),
+            Err(EngineError::Authentication)
+        ));
+    }
+
+    #[cfg(feature = "pqsig")]
+    #[test]
+    fn pqsig_mldsa_key_stable_across_restart() {
+        // La clé ML-DSA est dérivée du secret d'identité : deux moteurs
+        // restaurés de la même identité annoncent la même clé publique.
+        let (alice, _) = linked_pair();
+        let restored = DringEngine::from_keys(
+            alice.identity_secret_bytes(),
+            alice.dh_secret_bytes(),
+        );
+        assert_eq!(alice.bundle().mldsa_pk, restored.bundle().mldsa_pk);
     }
 
     #[test]
