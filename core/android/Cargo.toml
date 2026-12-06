@@ -17,7 +17,7 @@ name = "uniffi-bindgen"
 path = "src/uniffi-bindgen.rs"
 
 [dependencies]
-dring-core = { path = "..", default-features = false, features = ["noise", "pq"] }
+dring-core = { path = "..", default-features = false, features = ["noise", "pq", "pqsig"] }
 serde_json = "1"
 thiserror = "1"
 uniffi = { version = "0.28", features = ["cli"] }

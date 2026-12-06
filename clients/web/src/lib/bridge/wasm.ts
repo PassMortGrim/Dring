@@ -52,7 +52,10 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
       signedPrekeySignature,
       oneTimePrekey,
       oneTimePrekeyId,
-      kemSpk
+      kemSpk,
+      mldsaPk,
+      mldsaSignature,
+      mldsaSpkSignature
     ) {
       wasm.engine_add_contact(
         handle.id,
@@ -63,7 +66,10 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
         signedPrekeySignature ?? null,
         oneTimePrekey ?? null,
         oneTimePrekeyId ?? null,
-        kemSpk ?? null
+        kemSpk ?? null,
+        mldsaPk ?? null,
+        mldsaSignature ?? null,
+        mldsaSpkSignature ?? null
       );
     },
 

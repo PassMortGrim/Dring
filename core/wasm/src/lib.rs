@@ -78,7 +78,7 @@ fn b64(data: &[u8]) -> String {
 }
 
 /// Bundle public sérialisé (X3DH hybride : Signed PreKey + clé KEM
-/// + One-Time PreKey).
+/// + One-Time PreKey + clé ML-DSA et signatures hybrides).
 fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
     json!({
         "identity": hex(&bundle.identity),
@@ -91,6 +91,10 @@ fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
         "oneTimePrekeyId": bundle.one_time_prekey.map(|(_, id)| id.to_string()),
         // Clé KEM de la Signed PreKey (PQXDH, dring:v3).
         "kemSpk": bundle.kem_spk.map(|k| hex(&k)),
+        // Clé ML-DSA et signatures hybrides (dring:v4).
+        "mldsaPk": bundle.mldsa_pk.map(|k| hex(&k)),
+        "mldsaSignature": bundle.mldsa_signature.map(|s| hex(&s)),
+        "mldsaSpkSignature": bundle.mldsa_spk_signature.map(|s| hex(&s)),
     })
 }
 
@@ -158,6 +162,9 @@ pub fn engine_add_contact(
     one_time_prekey: Option<String>,
     one_time_prekey_id: Option<String>,
     kem_spk: Option<String>,
+    mldsa_pk: Option<String>,
+    mldsa_signature: Option<String>,
+    mldsa_spk_signature: Option<String>,
 ) -> Result<(), JsError> {
     let signature = unhex(&signature)?
         .try_into()
@@ -194,6 +201,30 @@ pub fn engine_add_contact(
                 .map_err(|_| JsError::new(&format!("clé KEM : {} octets attendus", prekeys::KEM_PK_BYTES)))
         })
         .transpose()?;
+    // Clé et signatures ML-DSA (signatures hybrides, dring:v4) :
+    // optionnelles, le moteur exige les 2 signatures quand la clé est
+    // annoncée.
+    let mldsa_pk = mldsa_pk
+        .map(|s| {
+            unhex(&s)?
+                .try_into()
+                .map_err(|_| JsError::new(&format!("clé ML-DSA : {} octets attendus", prekeys::MLDSA_PK_BYTES)))
+        })
+        .transpose()?;
+    let mldsa_sig = mldsa_signature
+        .map(|s| {
+            unhex(&s)?
+                .try_into()
+                .map_err(|_| JsError::new(&format!("signature ML-DSA : {} octets attendus", prekeys::MLDSA_SIG_BYTES)))
+        })
+        .transpose()?;
+    let mldsa_spk_sig = mldsa_spk_signature
+        .map(|s| {
+            unhex(&s)?
+                .try_into()
+                .map_err(|_| JsError::new(&format!("signature ML-DSA de la SPK : {} octets attendus", prekeys::MLDSA_SIG_BYTES)))
+        })
+        .transpose()?;
     let bundle = IdentityBundle {
         identity: unhex32(&identity)?,
         dh_static: unhex32(&dh_static)?,
@@ -201,6 +232,9 @@ pub fn engine_add_contact(
         signed_prekey: spk,
         signed_prekey_signature: spk_sig,
         kem_spk: kem,
+        mldsa_pk,
+        mldsa_signature: mldsa_sig,
+        mldsa_spk_signature: mldsa_spk_sig,
         one_time_prekey: one_time,
     };
     with_engine(handle, |e| {

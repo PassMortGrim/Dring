@@ -69,6 +69,10 @@ fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
         "oneTimePrekey": bundle.one_time_prekey.as_ref().map(|(k, _)| hex(k)),
         // Clé KEM de la Signed PreKey (PQXDH, dring:v3).
         "kemSpk": bundle.kem_spk.as_ref().map(|k| hex(k)),
+        // Clé ML-DSA et signatures hybrides (dring:v4).
+        "mldsaPk": bundle.mldsa_pk.as_ref().map(|k| hex(k)),
+        "mldsaSignature": bundle.mldsa_signature.as_ref().map(|s| hex(s)),
+        "mldsaSpkSignature": bundle.mldsa_spk_signature.as_ref().map(|s| hex(s)),
         "oneTimePrekeyId": bundle.one_time_prekey.as_ref().map(|(_, id)| id.to_string()),
     })
 }
@@ -117,6 +121,48 @@ fn parse_bundle(raw: &str) -> Result<IdentityBundle> {
         }
         None => None,
     };
+    // Clé et signatures ML-DSA (signatures hybrides, dring:v4) :
+    // optionnelles, le moteur exige les 2 signatures quand la clé est
+    // annoncée.
+    let mldsa_pk = match opt("mldsaPk") {
+        Some(s) => {
+            let bytes = unhex(&s)?;
+            if bytes.len() != prekeys::MLDSA_PK_BYTES {
+                return Err(DringError::Invalid(format!(
+                    "mldsaPk : {} octets attendus",
+                    prekeys::MLDSA_PK_BYTES
+                )));
+            }
+            Some(bytes.try_into().unwrap())
+        }
+        None => None,
+    };
+    let mldsa_signature = match opt("mldsaSignature") {
+        Some(s) => {
+            let bytes = unhex(&s)?;
+            if bytes.len() != prekeys::MLDSA_SIG_BYTES {
+                return Err(DringError::Invalid(format!(
+                    "mldsaSignature : {} octets attendus",
+                    prekeys::MLDSA_SIG_BYTES
+                )));
+            }
+            Some(bytes.try_into().unwrap())
+        }
+        None => None,
+    };
+    let mldsa_spk_signature = match opt("mldsaSpkSignature") {
+        Some(s) => {
+            let bytes = unhex(&s)?;
+            if bytes.len() != prekeys::MLDSA_SIG_BYTES {
+                return Err(DringError::Invalid(format!(
+                    "mldsaSpkSignature : {} octets attendus",
+                    prekeys::MLDSA_SIG_BYTES
+                )));
+            }
+            Some(bytes.try_into().unwrap())
+        }
+        None => None,
+    };
     Ok(IdentityBundle {
         identity: unhex32(&field("identity")?)?,
         dh_static: unhex32(&field("dhStatic")?)?,
@@ -124,6 +170,9 @@ fn parse_bundle(raw: &str) -> Result<IdentityBundle> {
         signed_prekey: fixed("signedPrekey", 32)?.try_into().unwrap(),
         signed_prekey_signature: fixed("signedPrekeySignature", 64)?.try_into().unwrap(),
         kem_spk,
+        mldsa_pk,
+        mldsa_signature,
+        mldsa_spk_signature,
         one_time_prekey,
     })
 }

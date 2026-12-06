@@ -10,7 +10,7 @@ repository = "https://github.com/PassMortGrim/Dring"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-dring-core = { path = "..", default-features = false, features = ["noise", "pq"] }
+dring-core = { path = "..", default-features = false, features = ["noise", "pq", "pqsig"] }
 # js : entropie du navigateur pour getrandom (cible wasm32-unknown-unknown)
 getrandom = { version = "0.2", features = ["js"] }
 js-sys = "0.3"

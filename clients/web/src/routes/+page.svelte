@@ -70,6 +70,9 @@
   let contactOpk = '';
   let contactOpkId = '';
   let contactKem = '';
+let contactMldsaPk = '';
+let contactMldsaSig = '';
+let contactMldsaSpkSig = '';
   let pastePayload = '';
   let contacts: SavedContact[] = [];
   let history: HistoryEntry[] = [];
@@ -343,7 +346,10 @@
           c.bundle.signedPrekey ?? null,
           c.bundle.signedPrekeySignature ?? null,
           c.bundle.oneTimePrekey ?? null,
-          c.bundle.oneTimePrekeyId ?? null
+          c.bundle.oneTimePrekeyId ?? null,
+          c.bundle.mldsaPk ?? null,
+          c.bundle.mldsaSignature ?? null,
+          c.bundle.mldsaSpkSignature ?? null
         );
         contacts.push(c);
       } catch {
@@ -427,6 +433,9 @@
     contactOpk = bundle.oneTimePrekey ?? '';
     contactOpkId = bundle.oneTimePrekeyId ?? '';
     contactKem = bundle.kemSpk ?? '';
+    contactMldsaPk = bundle.mldsaPk ?? '';
+    contactMldsaSig = bundle.mldsaSignature ?? '';
+    contactMldsaSpkSig = bundle.mldsaSpkSignature ?? '';
     contactError = '';
     return true;
   }
@@ -450,7 +459,10 @@
         contactSpkSig.trim() || null,
         contactOpk.trim() || null,
         contactOpkId.trim() || null,
-        contactKem.trim() || null
+        contactKem.trim() || null,
+        contactMldsaPk.trim() || null,
+        contactMldsaSig.trim() || null,
+        contactMldsaSpkSig.trim() || null
       );
       const contact: SavedContact = {
         label: shortHex(identity),
@@ -462,13 +474,16 @@
           signedPrekeySignature: contactSpkSig.trim() || undefined,
           oneTimePrekey: contactOpk.trim() || undefined,
           oneTimePrekeyId: contactOpkId.trim() || undefined,
-          kemSpk: contactKem.trim() || undefined
+          kemSpk: contactKem.trim() || undefined,
+          mldsaPk: contactMldsaPk.trim() || undefined,
+          mldsaSignature: contactMldsaSig.trim() || undefined,
+          mldsaSpkSignature: contactMldsaSpkSig.trim() || undefined
         }
       };
       contacts = [...contacts, contact];
       void kvSet('contacts', contacts);
       activeContact = identity;
-      contactIdentity = contactDh = contactSig = contactSpk = contactSpkSig = contactOpk = contactOpkId = contactKem = pastePayload = '';
+      contactIdentity = contactDh = contactSig = contactSpk = contactSpkSig = contactOpk = contactOpkId = contactKem = contactMldsaPk = contactMldsaSig = contactMldsaSpkSig = pastePayload = '';
     } catch (e) {
       contactError = 'Bundle invalide : ' + (e as Error).message;
     }
@@ -497,7 +512,10 @@
         deviceBundle.signedPrekeySignature ?? null,
         deviceBundle.oneTimePrekey ?? null,
         deviceBundle.oneTimePrekeyId ?? null,
-        deviceBundle.kemSpk ?? null
+        deviceBundle.kemSpk ?? null,
+        deviceBundle.mldsaPk ?? null,
+        deviceBundle.mldsaSignature ?? null,
+        deviceBundle.mldsaSpkSignature ?? null
       );
       devices = [...devices, { label: shortHex(deviceBundle.identity), bundle: deviceBundle }];
       void kvSet('devices', devices);
