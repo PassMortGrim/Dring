@@ -354,6 +354,140 @@ pub fn epoch_secrets(
     })
 }
 
+#[cfg(feature = "pqmls")]
+pub mod pqsuite {
+    //! Ciphersuite MLS post-quantique : ML-KEM-768 dans l'arbre ratchet
+    //! (docs/mls-pq.md). Chaque nœud garde un secret de 32 octets et en
+    //! dérive sa paire ML-KEM de façon DÉTERMINISTE (graines d et z par
+    //! HKDF étiqueté) : l'invariant v1 « clés HPKE dérivables de la chaîne
+    //! de secrets » est préservé, seule la fonction secret -> publique
+    //! change (X25519 scalaire -> keygen ML-KEM). L'encapsulation vers un
+    //! nœud produit (kem_ct 1088 o, ct) où ct = AES-256-GCM du secret sous
+    //! une clé de wrap dérivée du secret KEM (même schedule que la HPKE
+    //! classique, info de suite différente).
+    use hkdf::Hkdf;
+    use ml_kem_det::array::Array;
+    use ml_kem_det::kem::{Decapsulate, Encapsulate};
+    use ml_kem_det::{EncodedSizeUser, KemCore, MlKem768};
+    use rand_core::CryptoRng;
+    use sha2::Sha256;
+
+    use super::MlsError;
+
+    /// Clé d'encapsulation ML-KEM-768 encodée (FIPS 203).
+    pub const KEM_PK_BYTES: usize = 1184;
+    /// Ciphertext ML-KEM-768 encodé.
+    pub const KEM_CT_BYTES: usize = 1088;
+
+    const NODE_D_INFO: &[u8] = b"dring-mls-pq-node-d";
+    const NODE_Z_INFO: &[u8] = b"dring-mls-pq-node-z";
+
+    type Ek = <MlKem768 as KemCore>::EncapsulationKey;
+    type Dk = <MlKem768 as KemCore>::DecapsulationKey;
+    type Ct = <MlKem768 as KemCore>::CiphertextSize;
+
+    fn seed_of(secret: &[u8; 32], info: &[u8]) -> [u8; 32] {
+        let hk = Hkdf::<Sha256>::from_prk(secret).expect("prk de 32 octets valide");
+        let mut out = [0u8; 32];
+        hk.expand(info, &mut out).expect("longueur valide");
+        out
+    }
+
+    fn keypair_of(secret: &[u8; 32]) -> (Dk, Ek) {
+        let d: ml_kem_det::B32 = seed_of(secret, NODE_D_INFO).into();
+        let z: ml_kem_det::B32 = seed_of(secret, NODE_Z_INFO).into();
+        MlKem768::generate_deterministic(&d, &z)
+    }
+
+    /// Clé d'encapsulation ML-KEM dérivée du secret de nœud (déterministe).
+    pub fn kem_pk_of(secret: &[u8; 32]) -> [u8; KEM_PK_BYTES] {
+        let (_dk, ek) = keypair_of(secret);
+        ek.as_bytes().as_slice().try_into().expect("1184 octets")
+    }
+
+    /// Chiffre `plaintext` pour le détenteur de `pk` (clé ML-KEM encodée) :
+    /// renvoie (kem_ct, ct). Même schedule de clé que la HPKE classique
+    /// (key_schedule, seq = 0), info de la suite appelante.
+    pub fn seal(
+        pk: &[u8],
+        info: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+        rng: &mut impl CryptoRng,
+    ) -> Result<(Vec<u8>, Vec<u8>), MlsError> {
+        let ek_arr =
+            Array::<u8, <Ek as EncodedSizeUser>::EncodedSize>::try_from(pk).map_err(|_| MlsError::BadBlob)?;
+        let ek = Ek::from_bytes(&ek_arr);
+        let (ct, ss) = ek.encapsulate(rng).map_err(|_| MlsError::HpkeOpen)?;
+        let kem_ct = ct.as_slice().to_vec();
+        let mut shared = [0u8; 32];
+        shared.copy_from_slice(ss.as_slice());
+        let ctx = super::key_schedule(&shared, info)?;
+        Ok((kem_ct, ctx.seal(aad, plaintext)?))
+    }
+
+    /// Déchiffre avec le secret de nœud `secret` (dont la paire ML-KEM est
+    /// dérivée) un message produit par [seal]. Un kem_ct falsifié donne un
+    /// secret différent (rejet implicite FIPS 203) : l'échec est détecté
+    /// au déchiffrement AEAD.
+    pub fn open(
+        secret: &[u8; 32],
+        kem_ct: &[u8],
+        info: &[u8],
+        aad: &[u8],
+        ct: &[u8],
+    ) -> Result<Vec<u8>, MlsError> {
+        if kem_ct.len() != KEM_CT_BYTES {
+            return Err(MlsError::BadBlob);
+        }
+        let (dk, _ek) = keypair_of(secret);
+        let ct_arr = Array::<u8, Ct>::try_from(kem_ct).map_err(|_| MlsError::BadBlob)?;
+        let ss = dk.decapsulate(&ct_arr).expect("décapsulation ML-KEM infaillible");
+        let mut shared = [0u8; 32];
+        shared.copy_from_slice(ss.as_slice());
+        let ctx = super::key_schedule(&shared, info)?;
+        ctx.open(aad, ct)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use rand_core::OsRng;
+
+        #[test]
+        fn deterministic_kem_from_node_secret() {
+            let s = [5u8; 32];
+            assert_eq!(kem_pk_of(&s), kem_pk_of(&s), "dérivation déterministe");
+            assert_ne!(kem_pk_of(&s), kem_pk_of(&[6u8; 32]));
+            assert_eq!(kem_pk_of(&s).len(), KEM_PK_BYTES);
+        }
+
+        #[test]
+        fn seal_open_roundtrip() {
+            let mut rng = OsRng;
+            let secret = [9u8; 32];
+            let pk = kem_pk_of(&secret);
+            let (kem_ct, ct) = seal(&pk, b"info", b"aad", b"secret de noeud", &mut rng).unwrap();
+            assert_eq!(kem_ct.len(), KEM_CT_BYTES);
+            let opened = open(&secret, &kem_ct, b"info", b"aad", &ct).unwrap();
+            assert_eq!(opened, b"secret de noeud");
+        }
+
+        #[test]
+        fn tampered_kem_ct_rejected() {
+            let mut rng = OsRng;
+            let secret = [4u8; 32];
+            let pk = kem_pk_of(&secret);
+            let (mut kem_ct, ct) = seal(&pk, b"info", b"aad", b"confidentiel", &mut rng).unwrap();
+            kem_ct[0] ^= 0xFF;
+            assert!(open(&secret, &kem_ct, b"info", b"aad", &ct).is_err());
+            // AAD différent : rejeté aussi.
+            let (kem_ct, ct) = seal(&pk, b"info", b"aad", b"confidentiel", &mut rng).unwrap();
+            assert!(open(&secret, &kem_ct, b"info", b"autre aad", &ct).is_err());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

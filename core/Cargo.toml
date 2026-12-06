@@ -27,6 +27,13 @@ pq = ["dep:ml-kem"]
 # NIST 3, cohérente avec ML-KEM-768). Deux signatures exigées dès que le
 # bundle annonce une clé ML-DSA (pas de repli silencieux vers Ed25519).
 pqsig = ["dep:ml-dsa"]
+# pqmls : ciphersuite MLS post-quantique (docs/mls-pq.md) : ML-KEM-768
+# deterministe dans l'arbre ratchet (UpdatePath, welcome, KeyPackage).
+# Orthogonale a pq (PQXDH pairwise) et a pqsig.
+pqmls = ["dep:ml-kem-det"]
+# pqmls-mldsa : suite 2 du MLS PQ, signatures hybrides Ed25519 + ML-DSA
+# (les DEUX exigees sur KeyPackages, commits et messages, pas de repli).
+pqmls-mldsa = ["pqmls", "pqsig"]
 
 [dependencies]
 aes-gcm = "0.10"
@@ -41,6 +48,10 @@ libp2p = { version = "0.54", optional = true, features = [
 ] }
 ml-dsa = { version = "0.1.2", optional = true, default-features = false, features = ["alloc", "zeroize"] }
 ml-kem = { version = "0.2.3", optional = true, features = ["zeroize"] }
+# Meme crate que ml-kem, renommee pour n'activer la feature
+# "deterministic" (generate_deterministic, cles de noeuds derivees des
+# secrets) que pour la ciphersuite MLS PQ.
+ml-kem-det = { package = "ml-kem", version = "0.2.3", optional = true, default-features = false, features = ["zeroize", "deterministic"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
