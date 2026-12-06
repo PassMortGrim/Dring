@@ -30,6 +30,9 @@
 //!   0x03 SessionRequest PQXDH : idem 0x01 + ciphertext ML-KEM-768 (1088
 //!   octets, feature "pq") après l'en-tête : le secret KEM est mélangé
 //!   aux DH1..DH4 (SK) et à la première chaîne du ratchet hybride.
+//!   0x04 SessionRequest PQXDH hybride : idem 0x03 + signature ML-DSA-65
+//!   (3309 octets, feature "pqsig") insérée après la signature Ed25519,
+//!   avant l'identifiant d'OPK. 0x05 : idem 0x01 + signature ML-DSA.
 //!   0x02 Data           : [0x02][sender 32][header][ct]
 //!
 //!   En-tête de ratchet (longueur variable, octet de fanions) : [dh 32]
@@ -57,6 +60,8 @@ use crate::crypto::prekeys;
 use crate::crypto::safety;
 #[cfg(feature = "pq")]
 use crate::crypto::pqx;
+#[cfg(feature = "pqsig")]
+use crate::crypto::pqsig;
 use crate::sync::envelope::Envelope;
 use crate::sync::mailbox::Mailbox;
 use crate::sync::outbox::Outbox;
@@ -92,6 +97,8 @@ pub enum EngineError {
     AttachmentOverflow,
     #[error("message post-quantique reçu mais la feature pq est désactivée")]
     PqUnsupported,
+    #[error("message hybride ML-DSA reçu mais la feature pqsig est désactivée")]
+    PqSigUnsupported,
 }
 
 /// Bundle public d'identité, à partager par QR code ou lien d'invitation.
@@ -112,6 +119,18 @@ pub struct IdentityBundle {
     /// (X3DH hybride PQXDH, feature "pq") ; None en classique.
     #[cfg(feature = "pq")]
     pub kem_spk: Option<[u8; prekeys::KEM_PK_BYTES]>,
+    /// Clé publique ML-DSA-65 de l'identité (signatures hybrides,
+    /// feature "pqsig") ; None en Ed25519 seul.
+    #[cfg(feature = "pqsig")]
+    pub mldsa_pk: Option<[u8; prekeys::MLDSA_PK_BYTES]>,
+    /// Signature ML-DSA de la clé statique (feature "pqsig").
+    #[cfg(feature = "pqsig")]
+    pub mldsa_signature: Option<[u8; prekeys::MLDSA_SIG_BYTES]>,
+    /// Signature ML-DSA de la SPK (et de la clé KEM associée quand la
+    /// feature "pq" est active), même matériau que la signature Ed25519
+    /// (feature "pqsig").
+    #[cfg(feature = "pqsig")]
+    pub mldsa_spk_signature: Option<[u8; prekeys::MLDSA_SIG_BYTES]>,
     /// One-Time PreKey proposée par ce bundle : (clé publique, identifiant).
     /// Consommée une seule fois, à l'établissement de session.
     pub one_time_prekey: Option<([u8; 32], u64)>,
@@ -125,6 +144,9 @@ pub struct Contact {
     pub signed_prekey: [u8; 32],
     #[cfg(feature = "pq")]
     pub kem_spk: Option<[u8; prekeys::KEM_PK_BYTES]>,
+    /// Clé ML-DSA du contact (règle « deux signatures exigées »).
+    #[cfg(feature = "pqsig")]
+    pub mldsa_pk: Option<[u8; prekeys::MLDSA_PK_BYTES]>,
     pub one_time_prekey: Option<([u8; 32], u64)>,
 }
 
@@ -142,6 +164,9 @@ pub enum EngineMessage {
         opk_id: u64,
         /// Ciphertext ML-KEM-768 (X3DH hybride PQXDH ; Some = version 0x03).
         kem_ct: Option<[u8; prekeys::KEM_CT_BYTES]>,
+        /// Signature ML-DSA-65 de l'éphémère (signatures hybrides,
+        /// feature "pqsig") ; None en Ed25519 seul.
+        mldsa_signature: Option<[u8; prekeys::MLDSA_SIG_BYTES]>,
         header: Header,
         ciphertext: Vec<u8>,
     },
@@ -153,85 +178,125 @@ pub enum EngineMessage {
 }
 
 impl EngineMessage {
-    pub fn serialize(&self) -> Vec<u8> {
-        match self {
-            Self::SessionRequest { sender, eph_pub, signature, opk_id, kem_ct, header, ciphertext } => {
-                // 0x01 classique, 0x03 avec ciphertext ML-KEM (PQXDH).
-                let mut out = vec![if kem_ct.is_some() { 0x03 } else { 0x01 }];
-                out.extend_from_slice(sender);
-                out.extend_from_slice(eph_pub);
-                out.extend_from_slice(signature);
-                out.extend_from_slice(&opk_id.to_be_bytes());
-                out.extend_from_slice(&header.encode());
-                if let Some(ct) = kem_ct {
-                    out.extend_from_slice(ct);
-                }
-                out.extend_from_slice(ciphertext);
-                out
-            }
-            Self::Data { sender, header, ciphertext } => {
-                let mut out = vec![0x02];
-                out.extend_from_slice(sender);
-                out.extend_from_slice(&header.encode());
-                out.extend_from_slice(ciphertext);
-                out
-            }
-        }
-    }
+    pub     pub fn serialize(&self) -> Vec<u8> {
+    pub     match self {
+    pub         Self::SessionRequest { sender, eph_pub, signature, mldsa_signature, opk_id, kem_ct, header, ciphertext } => {
+    pub             // 0x01 classique ; 0x03 avec ciphertext ML-KEM (PQXDH) ;
+    pub             // 0x05 avec signature ML-DSA (hybride) ; 0x04 avec les deux.
+    pub             let mut out = vec![match (kem_ct.is_some(), mldsa_signature.is_some()) {
+    pub                 (true, true) => 0x04,
+    pub                 (true, false) => 0x03,
+    pub                 (false, true) => 0x05,
+    pub                 (false, false) => 0x01,
+    pub             }];
+    pub             out.extend_from_slice(sender);
+    pub             out.extend_from_slice(eph_pub);
+    pub             out.extend_from_slice(signature);
+    pub             // La signature ML-DSA de l'éphémère suit la signature
+    pub             // Ed25519, avant l'identifiant d'OPK (trames 0x04/0x05).
+    pub             if let Some(sig) = mldsa_signature {
+    pub                 out.extend_from_slice(&sig);
+    pub             }
+    pub             out.extend_from_slice(&opk_id.to_be_bytes());
+    pub             out.extend_from_slice(&header.encode());
+    pub             if let Some(ct) = kem_ct {
+    pub                 out.extend_from_slice(ct);
+    pub             }
+    pub             out.extend_from_slice(ciphertext);
+    pub             out
+    pub         }
+    pub         Self::Data { sender, header, ciphertext } => {
+    pub             let mut out = vec![0x02];
+    pub             out.extend_from_slice(sender);
+    pub             out.extend_from_slice(&header.encode());
+    pub             out.extend_from_slice(ciphertext);
+    pub             out
+    pub         }
+    pub     }
+    pub }
 
-    pub fn parse(bytes: &[u8]) -> Result<Self, EngineError> {
-        match bytes.first().copied() {
-            Some(0x01) | Some(0x03) => {
-                // Trame commune 0x01/0x03 : en-tête de ratchet à longueur
-                // variable (fanions KEM), puis ciphertext ML-KEM-768 de la
-                // SPK (0x03, X3DH hybride PQXDH) et payload chiffré.
-                if bytes.len() < 178 {
-                    return Err(EngineError::Malformed);
-                }
-                let header_len = Header::encoded_len(bytes[177]);
-                let kem_len =
-                    if bytes[0] == 0x03 { Some(prekeys::KEM_CT_BYTES) } else { None };
-                let fixed = 137 + header_len + kem_len.unwrap_or(0);
-                if bytes.len() < fixed {
-                    return Err(EngineError::Malformed);
-                }
-                let mut sender = [0u8; 32];
-                sender.copy_from_slice(&bytes[1..33]);
-                let mut eph_pub = [0u8; 32];
-                eph_pub.copy_from_slice(&bytes[33..65]);
-                let mut signature = [0u8; 64];
-                signature.copy_from_slice(&bytes[65..129]);
-                let opk_id = u64::from_be_bytes(bytes[129..137].try_into().expect("8 octets"));
-                let header = Header::decode(&bytes[137..137 + header_len])
-                    .ok_or(EngineError::Malformed)?;
-                let (kem_ct, ciphertext) = match kem_len {
-                    Some(n) => {
-                        let mut ct = [0u8; prekeys::KEM_CT_BYTES];
-                        ct.copy_from_slice(&bytes[137 + header_len..137 + header_len + n]);
-                        (Some(ct), &bytes[137 + header_len + n..])
-                    }
-                    None => (None, &bytes[137 + header_len..]),
-                };
-                Ok(Self::SessionRequest { sender, eph_pub, signature, opk_id, kem_ct, header, ciphertext: ciphertext.to_vec() })
+pub fn parse(bytes: &[u8]) -> Result<Self, EngineError> {
+    match bytes.first().copied() {
+        Some(id @ (0x01 | 0x03 | 0x04 | 0x05)) => {
+            // Trame commune : signature ML-DSA optionnelle (0x04/0x05,
+            // feature "pqsig") insérée après la signature Ed25519,
+            // en-tête de ratchet à longueur variable (fanions KEM),
+            // puis ciphertext ML-KEM-768 de la SPK (0x03/0x04, X3DH
+            // hybride PQXDH) et payload chiffré.
+            let mldsa_opt =
+            if id == 0x04 || id == 0x05 { Some(prekeys::MLDSA_SIG_BYTES) } else { None };
+            if cfg!(not(feature = "pqsig")) && mldsa_opt.is_some() {
+                return Err(EngineError::PqSigUnsupported);
             }
-            Some(0x02) => {
-                // Data : en-tête à longueur variable après l'expéditeur.
-                if bytes.len() < 74 {
-                    return Err(EngineError::Malformed);
-                }
-                let header_len = Header::encoded_len(bytes[73]);
-                if bytes.len() < 33 + header_len {
-                    return Err(EngineError::Malformed);
-                }
-                let mut sender = [0u8; 32];
-                sender.copy_from_slice(&bytes[1..33]);
-                let header = Header::decode(&bytes[33..33 + header_len])
-                    .ok_or(EngineError::Malformed)?;
-                Ok(Self::Data { sender, header, ciphertext: bytes[33 + header_len..].to_vec() })
+            let mldsa_len = mldsa_opt.unwrap_or(0);
+            // L'identifiant d'OPK et l'en-tête suivent la signature
+            // ML-DSA quand elle est présente.
+            let prefix = 137 + mldsa_len;
+            if bytes.len() < prefix + 41 {
+                return Err(EngineError::Malformed);
             }
-            _ => Err(EngineError::Malformed),
+            let header_len = Header::encoded_len(bytes[prefix + 40]);
+            let kem_len =
+            if id == 0x03 || id == 0x04 { Some(prekeys::KEM_CT_BYTES) } else { None };
+            let fixed = prefix + header_len + kem_len.unwrap_or(0);
+            if bytes.len() < fixed {
+                return Err(EngineError::Malformed);
+            }
+            let mut sender = [0u8; 32];
+            sender.copy_from_slice(&bytes[1..33]);
+            let mut eph_pub = [0u8; 32];
+            eph_pub.copy_from_slice(&bytes[33..65]);
+            let mut signature = [0u8; 64];
+            signature.copy_from_slice(&bytes[65..129]);
+            let mldsa_signature = match mldsa_opt {
+                Some(n) => {
+                    let mut sig = [0u8; prekeys::MLDSA_SIG_BYTES];
+                    sig.copy_from_slice(&bytes[129..129 + n]);
+                    Some(sig)
+                }
+                None => None,
+            };
+            let opk_id =
+            u64::from_be_bytes(bytes[prefix..prefix + 8].try_into().expect("8 octets"));
+            let header = Header::decode(&bytes[prefix..prefix + header_len])
+                .ok_or(EngineError::Malformed)?;
+            let (kem_ct, ciphertext) = match kem_len {
+                Some(n) => {
+                    let mut ct = [0u8; prekeys::KEM_CT_BYTES];
+                    ct.copy_from_slice(&bytes[prefix + header_len..prefix + header_len + n]);
+                    (Some(ct), &bytes[prefix + header_len + n..])
+                }
+                None => (None, &bytes[prefix + header_len..]),
+            };
+            Ok(Self::SessionRequest {
+                sender,
+                eph_pub,
+                signature,
+                mldsa_signature,
+                opk_id,
+                kem_ct,
+                header,
+                ciphertext: ciphertext.to_vec(),
+            })
         }
+        Some(0x02) => {
+            // Data : en-tête à longueur variable après l'expéditeur.
+            if bytes.len() < 74 {
+                return Err(EngineError::Malformed);
+            }
+            let header_len = Header::encoded_len(bytes[73]);
+            if bytes.len() < 33 + header_len {
+                return Err(EngineError::Malformed);
+            }
+            let mut sender = [0u8; 32];
+            sender.copy_from_slice(&bytes[1..33]);
+            let header = Header::decode(&bytes[33..33 + header_len])
+                .ok_or(EngineError::Malformed)?;
+            Ok(Self::Data { sender, header, ciphertext: bytes[33 + header_len..].to_vec() })
+        }
+        _ => Err(EngineError::Malformed),
     }
+}
 }
 
 /// Machine à états du client Dring.
@@ -246,6 +311,10 @@ pub struct DringEngine {
     /// "pq") : clé privée en mémoire, clé publique signée dans le bundle.
     #[cfg(feature = "pq")]
     kem_spk: pqx::KemSpk,
+    /// Clé de signature ML-DSA-65 dérivée du secret d'identité
+    /// (signatures hybrides, feature "pqsig").
+    #[cfg(feature = "pqsig")]
+    mldsa: pqsig::MldsaKeyPair,
     /// One-Time PreKeys : consommées à la première session, rechargées en
     /// lot quand le stock tombe à zéro.
     one_time: HashMap<u64, keys::DhKeyPair>,
@@ -318,6 +387,10 @@ impl DringEngine {
         #[cfg(not(feature = "pq"))]
         let spk_material = signed_prekey.public_bytes().to_vec();
         let signed_prekey_signature = identity.sign(&spk_material).to_bytes();
+        // Clé ML-DSA dérivée du secret d'identité : stable d'un lancement
+        // à l'autre, sans RNG ni persistance (feature "pqsig").
+        #[cfg(feature = "pqsig")]
+        let mldsa = pqsig::MldsaKeyPair::from_identity_secret(&identity.secret_bytes());
         // Lot initial de One-Time PreKeys.
         let mut one_time = HashMap::new();
         for offset in 0..prekeys::ONE_TIME_PREKEY_BATCH as u64 {
@@ -330,6 +403,8 @@ impl DringEngine {
             signed_prekey_signature,
             #[cfg(feature = "pq")]
             kem_spk,
+            #[cfg(feature = "pqsig")]
+            mldsa,
             one_time,
             next_prekey_id: next_prekey_id + prekeys::ONE_TIME_PREKEY_BATCH as u64,
             contacts: HashMap::new(),
@@ -369,6 +444,19 @@ impl DringEngine {
         // aucune liaison à produire (évite une Option non typée, E0282).
         #[cfg(feature = "pq")]
         let kem_spk = Some(self.kem_spk.ek);
+        // Signatures hybrides (feature "pqsig") : la clé ML-DSA signe la
+        // clé statique et le même matériau SPK (KEM incluse) qu'Ed25519.
+        #[cfg(feature = "pqsig")]
+        let mldsa_pk = Some(self.mldsa.public_bytes());
+        #[cfg(feature = "pqsig")]
+        let mldsa_signature = Some(self.mldsa.sign(&dh_static));
+        #[cfg(feature = "pqsig")]
+        let mldsa_spk_signature = {
+            let mut material = signed_prekey.to_vec();
+            #[cfg(feature = "pq")]
+            material.extend_from_slice(&self.kem_spk.ek);
+            Some(self.mldsa.sign(&material))
+        };
         if self.one_time.is_empty() {
             // Lot épuisé : bundle sans OPK (X3DH reste défini, DH1-DH3).
             return IdentityBundle {
@@ -379,6 +467,12 @@ impl DringEngine {
                 signed_prekey_signature: self.signed_prekey_signature,
                 #[cfg(feature = "pq")]
                 kem_spk,
+                #[cfg(feature = "pqsig")]
+                mldsa_pk,
+                #[cfg(feature = "pqsig")]
+                mldsa_signature,
+                #[cfg(feature = "pqsig")]
+                mldsa_spk_signature,
                 one_time_prekey: None,
             };
         }
@@ -391,6 +485,12 @@ impl DringEngine {
             signed_prekey_signature: self.signed_prekey_signature,
             #[cfg(feature = "pq")]
             kem_spk,
+            #[cfg(feature = "pqsig")]
+            mldsa_pk,
+            #[cfg(feature = "pqsig")]
+            mldsa_signature,
+            #[cfg(feature = "pqsig")]
+            mldsa_spk_signature,
             one_time_prekey: Some((pair.public_bytes(), id)),
         }
     }
@@ -415,12 +515,31 @@ impl DringEngine {
         if !keys::IdentityKeyPair::verify(&bundle.identity, &spk_material, &spk_signature) {
             return Err(EngineError::Authentication);
         }
+        // Règle « deux signatures exigées » : dès que le bundle annonce une
+        // clé ML-DSA, les deux signatures ML-DSA doivent être valides (pas
+        // de repli silencieux vers Ed25519 seul).
+        #[cfg(feature = "pqsig")]
+        if let Some(pk) = bundle.mldsa_pk {
+            let Some(static_sig) = bundle.mldsa_signature else {
+                return Err(EngineError::Authentication);
+            };
+            let Some(spk_sig) = bundle.mldsa_spk_signature else {
+                return Err(EngineError::Authentication);
+            };
+            if !pqsig::verify(&pk, &bundle.dh_static, &static_sig)
+                || !pqsig::verify(&pk, &spk_material, &spk_sig)
+            {
+                return Err(EngineError::Authentication);
+            }
+        }
         let contact = Contact {
             identity: bundle.identity,
             dh_static: bundle.dh_static,
             signed_prekey: bundle.signed_prekey,
             #[cfg(feature = "pq")]
             kem_spk: bundle.kem_spk,
+            #[cfg(feature = "pqsig")]
+            mldsa_pk: bundle.mldsa_pk,
             one_time_prekey: bundle.one_time_prekey,
         };
         self.contacts.insert(bundle.identity, contact);
@@ -572,6 +691,15 @@ impl DringEngine {
                 sender: self.identity(),
                 eph_pub: eph.public_bytes(),
                 signature: self.identity.sign(&eph.public_bytes()).to_bytes(),
+                // Signature hybride de l'éphémère : un contact qui annonce
+                // une clé ML-DSA exige la seconde signature (deux exigées).
+                #[cfg(feature = "pqsig")]
+                mldsa_signature: match contact.mldsa_pk {
+                    Some(_) => Some(self.mldsa.sign(&eph.public_bytes())),
+                    None => None,
+                },
+                #[cfg(not(feature = "pqsig"))]
+                mldsa_signature: None,
                 opk_id,
                 kem_ct,
                 header,
@@ -604,13 +732,31 @@ impl DringEngine {
         }
         let message = EngineMessage::parse(&envelope.ciphertext)?;
         let (sender, plaintext) = match message {
-            EngineMessage::SessionRequest { sender, eph_pub, signature, opk_id, kem_ct, header, ciphertext } => {
+            EngineMessage::SessionRequest { sender, eph_pub, signature, mldsa_signature, opk_id, kem_ct, header, ciphertext } => {
                 let signature = ed25519_dalek::Signature::from_bytes(&signature);
                 if !keys::IdentityKeyPair::verify(&sender, &eph_pub, &signature) {
                     return Err(EngineError::Authentication);
                 }
                 // L'expéditeur doit être un contact connu (pas d'inconnus par défaut).
                 let contact = *self.contacts.get(&sender).ok_or(EngineError::UnknownContact)?;
+                // Règle « deux signatures exigées » : si le contact annonce
+                // une clé ML-DSA, la trame doit porter la seconde signature
+                // de l'éphémère, valide (pas de repli silencieux).
+                #[cfg(feature = "pqsig")]
+                match (contact.mldsa_pk, mldsa_signature) {
+                    (None, None) => {}
+                    (Some(pk), Some(sig)) => {
+                        if !pqsig::verify(&pk, &eph_pub, &sig) {
+                            return Err(EngineError::Authentication);
+                        }
+                    }
+                    // Clé annoncée sans signature, ou signature sans clé.
+                    _ => return Err(EngineError::Authentication),
+                }
+                #[cfg(not(feature = "pqsig"))]
+                if mldsa_signature.is_some() {
+                    return Err(EngineError::PqSigUnsupported);
+                }
                 // OPK consommée une seule fois ; 0 = X3DH sans OPK.
                 let opk = if opk_id == prekeys::NO_ONE_TIME_PREKEY {
                     None

@@ -16,7 +16,10 @@
 
 use ml_dsa::{EncodedVerifyingKey, MlDsa65, Seed, Signature, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
-use signature::{Keypair, Signer, Verifier};
+// Traits de signature v3 : importés via la réexportation de ml-dsa
+// (ml-dsa 0.1.2 dépend de signature 3 ; dring-core n'a pas de dépendance
+// directe sur la crate signature, ses traits Ed25519 viennent d'ed25519-dalek).
+use ml_dsa::signature::{Keypair, Signer, Verifier};
 
 /// Clé publique ML-DSA-65 encodée (FIPS 204).
 pub const MLDSA_PK_BYTES: usize = 1952;
