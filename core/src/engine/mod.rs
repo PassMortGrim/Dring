@@ -178,125 +178,125 @@ pub enum EngineMessage {
 }
 
 impl EngineMessage {
-    pub     pub fn serialize(&self) -> Vec<u8> {
-    pub     match self {
-    pub         Self::SessionRequest { sender, eph_pub, signature, mldsa_signature, opk_id, kem_ct, header, ciphertext } => {
-    pub             // 0x01 classique ; 0x03 avec ciphertext ML-KEM (PQXDH) ;
-    pub             // 0x05 avec signature ML-DSA (hybride) ; 0x04 avec les deux.
-    pub             let mut out = vec![match (kem_ct.is_some(), mldsa_signature.is_some()) {
-    pub                 (true, true) => 0x04,
-    pub                 (true, false) => 0x03,
-    pub                 (false, true) => 0x05,
-    pub                 (false, false) => 0x01,
-    pub             }];
-    pub             out.extend_from_slice(sender);
-    pub             out.extend_from_slice(eph_pub);
-    pub             out.extend_from_slice(signature);
-    pub             // La signature ML-DSA de l'éphémère suit la signature
-    pub             // Ed25519, avant l'identifiant d'OPK (trames 0x04/0x05).
-    pub             if let Some(sig) = mldsa_signature {
-    pub                 out.extend_from_slice(&sig);
-    pub             }
-    pub             out.extend_from_slice(&opk_id.to_be_bytes());
-    pub             out.extend_from_slice(&header.encode());
-    pub             if let Some(ct) = kem_ct {
-    pub                 out.extend_from_slice(ct);
-    pub             }
-    pub             out.extend_from_slice(ciphertext);
-    pub             out
-    pub         }
-    pub         Self::Data { sender, header, ciphertext } => {
-    pub             let mut out = vec![0x02];
-    pub             out.extend_from_slice(sender);
-    pub             out.extend_from_slice(&header.encode());
-    pub             out.extend_from_slice(ciphertext);
-    pub             out
-    pub         }
-    pub     }
-    pub }
-
-pub fn parse(bytes: &[u8]) -> Result<Self, EngineError> {
-    match bytes.first().copied() {
-        Some(id @ (0x01 | 0x03 | 0x04 | 0x05)) => {
-            // Trame commune : signature ML-DSA optionnelle (0x04/0x05,
-            // feature "pqsig") insérée après la signature Ed25519,
-            // en-tête de ratchet à longueur variable (fanions KEM),
-            // puis ciphertext ML-KEM-768 de la SPK (0x03/0x04, X3DH
-            // hybride PQXDH) et payload chiffré.
-            let mldsa_opt =
-            if id == 0x04 || id == 0x05 { Some(prekeys::MLDSA_SIG_BYTES) } else { None };
-            if cfg!(not(feature = "pqsig")) && mldsa_opt.is_some() {
-                return Err(EngineError::PqSigUnsupported);
-            }
-            let mldsa_len = mldsa_opt.unwrap_or(0);
-            // L'identifiant d'OPK et l'en-tête suivent la signature
-            // ML-DSA quand elle est présente.
-            let prefix = 137 + mldsa_len;
-            if bytes.len() < prefix + 41 {
-                return Err(EngineError::Malformed);
-            }
-            let header_len = Header::encoded_len(bytes[prefix + 40]);
-            let kem_len =
-            if id == 0x03 || id == 0x04 { Some(prekeys::KEM_CT_BYTES) } else { None };
-            let fixed = prefix + header_len + kem_len.unwrap_or(0);
-            if bytes.len() < fixed {
-                return Err(EngineError::Malformed);
-            }
-            let mut sender = [0u8; 32];
-            sender.copy_from_slice(&bytes[1..33]);
-            let mut eph_pub = [0u8; 32];
-            eph_pub.copy_from_slice(&bytes[33..65]);
-            let mut signature = [0u8; 64];
-            signature.copy_from_slice(&bytes[65..129]);
-            let mldsa_signature = match mldsa_opt {
-                Some(n) => {
-                    let mut sig = [0u8; prekeys::MLDSA_SIG_BYTES];
-                    sig.copy_from_slice(&bytes[129..129 + n]);
-                    Some(sig)
+    pub fn serialize(&self) -> Vec<u8> {
+        match self {
+            Self::SessionRequest { sender, eph_pub, signature, mldsa_signature, opk_id, kem_ct, header, ciphertext } => {
+                // 0x01 classique ; 0x03 avec ciphertext ML-KEM (PQXDH) ;
+                // 0x05 avec signature ML-DSA (hybride) ; 0x04 avec les deux.
+                let mut out = vec![match (kem_ct.is_some(), mldsa_signature.is_some()) {
+                    (true, true) => 0x04,
+                    (true, false) => 0x03,
+                    (false, true) => 0x05,
+                    (false, false) => 0x01,
+                }];
+                out.extend_from_slice(sender);
+                out.extend_from_slice(eph_pub);
+                out.extend_from_slice(signature);
+                // La signature ML-DSA de l'éphémère suit la signature
+                // Ed25519, avant l'identifiant d'OPK (trames 0x04/0x05).
+                if let Some(sig) = mldsa_signature {
+                    out.extend_from_slice(&sig);
                 }
-                None => None,
-            };
-            let opk_id =
-            u64::from_be_bytes(bytes[prefix..prefix + 8].try_into().expect("8 octets"));
-            let header = Header::decode(&bytes[prefix..prefix + header_len])
-                .ok_or(EngineError::Malformed)?;
-            let (kem_ct, ciphertext) = match kem_len {
-                Some(n) => {
-                    let mut ct = [0u8; prekeys::KEM_CT_BYTES];
-                    ct.copy_from_slice(&bytes[prefix + header_len..prefix + header_len + n]);
-                    (Some(ct), &bytes[prefix + header_len + n..])
+                out.extend_from_slice(&opk_id.to_be_bytes());
+                out.extend_from_slice(&header.encode());
+                if let Some(ct) = kem_ct {
+                    out.extend_from_slice(ct);
                 }
-                None => (None, &bytes[prefix + header_len..]),
-            };
-            Ok(Self::SessionRequest {
-                sender,
-                eph_pub,
-                signature,
-                mldsa_signature,
-                opk_id,
-                kem_ct,
-                header,
-                ciphertext: ciphertext.to_vec(),
-            })
-        }
-        Some(0x02) => {
-            // Data : en-tête à longueur variable après l'expéditeur.
-            if bytes.len() < 74 {
-                return Err(EngineError::Malformed);
+                out.extend_from_slice(ciphertext);
+                out
             }
-            let header_len = Header::encoded_len(bytes[73]);
-            if bytes.len() < 33 + header_len {
-                return Err(EngineError::Malformed);
+            Self::Data { sender, header, ciphertext } => {
+                let mut out = vec![0x02];
+                out.extend_from_slice(sender);
+                out.extend_from_slice(&header.encode());
+                out.extend_from_slice(ciphertext);
+                out
             }
-            let mut sender = [0u8; 32];
-            sender.copy_from_slice(&bytes[1..33]);
-            let header = Header::decode(&bytes[33..33 + header_len])
-                .ok_or(EngineError::Malformed)?;
-            Ok(Self::Data { sender, header, ciphertext: bytes[33 + header_len..].to_vec() })
         }
-        _ => Err(EngineError::Malformed),
     }
-}
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, EngineError> {
+        match bytes.first().copied() {
+            Some(id @ (0x01 | 0x03 | 0x04 | 0x05)) => {
+                // Trame commune : signature ML-DSA optionnelle (0x04/0x05,
+                // feature "pqsig") insérée après la signature Ed25519,
+                // en-tête de ratchet à longueur variable (fanions KEM),
+                // puis ciphertext ML-KEM-768 de la SPK (0x03/0x04, X3DH
+                // hybride PQXDH) et payload chiffré.
+                let mldsa_opt =
+                if id == 0x04 || id == 0x05 { Some(prekeys::MLDSA_SIG_BYTES) } else { None };
+                if cfg!(not(feature = "pqsig")) && mldsa_opt.is_some() {
+                    return Err(EngineError::PqSigUnsupported);
+                }
+                let mldsa_len = mldsa_opt.unwrap_or(0);
+                // L'identifiant d'OPK et l'en-tête suivent la signature
+                // ML-DSA quand elle est présente.
+                let prefix = 137 + mldsa_len;
+                if bytes.len() < prefix + 41 {
+                    return Err(EngineError::Malformed);
+                }
+                let header_len = Header::encoded_len(bytes[prefix + 40]);
+                let kem_len =
+                if id == 0x03 || id == 0x04 { Some(prekeys::KEM_CT_BYTES) } else { None };
+                let fixed = prefix + header_len + kem_len.unwrap_or(0);
+                if bytes.len() < fixed {
+                    return Err(EngineError::Malformed);
+                }
+                let mut sender = [0u8; 32];
+                sender.copy_from_slice(&bytes[1..33]);
+                let mut eph_pub = [0u8; 32];
+                eph_pub.copy_from_slice(&bytes[33..65]);
+                let mut signature = [0u8; 64];
+                signature.copy_from_slice(&bytes[65..129]);
+                let mldsa_signature = match mldsa_opt {
+                    Some(n) => {
+                        let mut sig = [0u8; prekeys::MLDSA_SIG_BYTES];
+                        sig.copy_from_slice(&bytes[129..129 + n]);
+                        Some(sig)
+                    }
+                    None => None,
+                };
+                let opk_id =
+                    u64::from_be_bytes(bytes[prefix..prefix + 8].try_into().expect("8 octets"));
+                let header = Header::decode(&bytes[prefix..prefix + header_len])
+                    .ok_or(EngineError::Malformed)?;
+                let (kem_ct, ciphertext) = match kem_len {
+                    Some(n) => {
+                        let mut ct = [0u8; prekeys::KEM_CT_BYTES];
+                        ct.copy_from_slice(&bytes[prefix + header_len..prefix + header_len + n]);
+                        (Some(ct), &bytes[prefix + header_len + n..])
+                    }
+                    None => (None, &bytes[prefix + header_len..]),
+                };
+                Ok(Self::SessionRequest {
+                    sender,
+                    eph_pub,
+                    signature,
+                    mldsa_signature,
+                    opk_id,
+                    kem_ct,
+                    header,
+                    ciphertext: ciphertext.to_vec(),
+                })
+            }
+            Some(0x02) => {
+                // Data : en-tête à longueur variable après l'expéditeur.
+                if bytes.len() < 74 {
+                    return Err(EngineError::Malformed);
+                }
+                let header_len = Header::encoded_len(bytes[73]);
+                if bytes.len() < 33 + header_len {
+                    return Err(EngineError::Malformed);
+                }
+                let mut sender = [0u8; 32];
+                sender.copy_from_slice(&bytes[1..33]);
+                let header = Header::decode(&bytes[33..33 + header_len])
+                    .ok_or(EngineError::Malformed)?;
+                Ok(Self::Data { sender, header, ciphertext: bytes[33 + header_len..].to_vec() })
+            }
+            _ => Err(EngineError::Malformed),
+        }
+    }
 }
 
 /// Machine à états du client Dring.
