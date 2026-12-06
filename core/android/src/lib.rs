@@ -16,6 +16,7 @@
 
 use std::sync::Mutex;
 
+use dring_core::crypto::prekeys;
 use dring_core::engine::groups;
 use dring_core::engine::{DringEngine as CoreEngine, IdentityBundle};
 use dring_core::sync::envelope::Envelope;
@@ -66,6 +67,8 @@ fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
         "signedPrekey": hex(&bundle.signed_prekey),
         "signedPrekeySignature": hex(&bundle.signed_prekey_signature),
         "oneTimePrekey": bundle.one_time_prekey.as_ref().map(|(k, _)| hex(k)),
+        // Clé KEM de la Signed PreKey (PQXDH, dring:v3).
+        "kemSpk": bundle.kem_spk.as_ref().map(|k| hex(k)),
         "oneTimePrekeyId": bundle.one_time_prekey.as_ref().map(|(_, id)| id.to_string()),
     })
 }
@@ -100,12 +103,27 @@ fn parse_bundle(raw: &str) -> Result<IdentityBundle> {
         (None, None) => None,
         _ => return Err(DringError::Invalid("One-Time PreKey incomplète".into())),
     };
+    // Clé KEM de la Signed PreKey (dring:v3, PQXDH) : optionnelle.
+    let kem_spk = match opt("kemSpk") {
+        Some(s) => {
+            let bytes = unhex(&s)?;
+            if bytes.len() != prekeys::KEM_PK_BYTES {
+                return Err(DringError::Invalid(format!(
+                    "kemSpk : {} octets attendus",
+                    prekeys::KEM_PK_BYTES
+                )));
+            }
+            Some(bytes.try_into().unwrap())
+        }
+        None => None,
+    };
     Ok(IdentityBundle {
         identity: unhex32(&field("identity")?)?,
         dh_static: unhex32(&field("dhStatic")?)?,
         signature: fixed("signature", 64)?.try_into().unwrap(),
         signed_prekey: fixed("signedPrekey", 32)?.try_into().unwrap(),
         signed_prekey_signature: fixed("signedPrekeySignature", 64)?.try_into().unwrap(),
+        kem_spk,
         one_time_prekey,
     })
 }

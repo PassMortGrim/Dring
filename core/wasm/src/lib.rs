@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use dring_core::crypto::keys;
+use dring_core::crypto::prekeys;
 use dring_core::engine::groups;
 use dring_core::engine::{DringEngine, IdentityBundle};
 use dring_core::noise_session::{NoiseHandshake, NoiseSession};
@@ -76,7 +77,8 @@ fn b64(data: &[u8]) -> String {
     out
 }
 
-/// Bundle public sérialisé (X3DH complet : Signed PreKey + One-Time PreKey).
+/// Bundle public sérialisé (X3DH hybride : Signed PreKey + clé KEM
+/// + One-Time PreKey).
 fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
     json!({
         "identity": hex(&bundle.identity),
@@ -87,6 +89,8 @@ fn bundle_to_json(bundle: &IdentityBundle) -> serde_json::Value {
         "oneTimePrekey": bundle.one_time_prekey.map(|(k, _)| hex(&k)),
         // Identifiant en chaîne décimale : un u64 peut dépasser 2^53.
         "oneTimePrekeyId": bundle.one_time_prekey.map(|(_, id)| id.to_string()),
+        // Clé KEM de la Signed PreKey (PQXDH, dring:v3).
+        "kemSpk": bundle.kem_spk.map(|k| hex(&k)),
     })
 }
 
@@ -153,6 +157,7 @@ pub fn engine_add_contact(
     signed_prekey_signature: Option<String>,
     one_time_prekey: Option<String>,
     one_time_prekey_id: Option<String>,
+    kem_spk: Option<String>,
 ) -> Result<(), JsError> {
     let signature = unhex(&signature)?
         .try_into()
@@ -180,12 +185,22 @@ pub fn engine_add_contact(
         (None, None) => None,
         _ => return Err(JsError::new("One-Time PreKey incomplète")),
     };
+    // Clé KEM du bundle (dring:v3, PQXDH) : optionnelle, un bundle
+    // classique reste accepté (session X3DH sans ML-KEM).
+    let kem = kem_spk
+        .map(|s| {
+            unhex(&s)?
+                .try_into()
+                .map_err(|_| JsError::new(&format!("clé KEM : {} octets attendus", prekeys::KEM_PK_BYTES)))
+        })
+        .transpose()?;
     let bundle = IdentityBundle {
         identity: unhex32(&identity)?,
         dh_static: unhex32(&dh_static)?,
         signature,
         signed_prekey: spk,
         signed_prekey_signature: spk_sig,
+        kem_spk: kem,
         one_time_prekey: one_time,
     };
     with_engine(handle, |e| {
