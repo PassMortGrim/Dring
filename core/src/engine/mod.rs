@@ -229,16 +229,18 @@ impl EngineMessage {
                     return Err(EngineError::PqSigUnsupported);
                 }
                 let mldsa_len = mldsa_opt.unwrap_or(0);
-                // L'identifiant d'OPK et l'en-tête suivent la signature
-                // ML-DSA quand elle est présente.
-                let prefix = 137 + mldsa_len;
-                if bytes.len() < prefix + 41 {
+                // L'identifiant d'OPK suit immédiatement la (les) signature(s),
+                // l'en-tête de ratchet vient ensuite (d'où bytes[177] sans
+                // signature ML-DSA : 129 + 8 + 40).
+                let opk_start = 129 + mldsa_len;
+                let header_start = opk_start + 8;
+                if bytes.len() < header_start + 41 {
                     return Err(EngineError::Malformed);
                 }
-                let header_len = Header::encoded_len(bytes[prefix + 40]);
+                let header_len = Header::encoded_len(bytes[header_start + 40]);
                 let kem_len =
                 if id == 0x03 || id == 0x04 { Some(prekeys::KEM_CT_BYTES) } else { None };
-                let fixed = prefix + header_len + kem_len.unwrap_or(0);
+                let fixed = header_start + header_len + kem_len.unwrap_or(0);
                 if bytes.len() < fixed {
                     return Err(EngineError::Malformed);
                 }
@@ -257,16 +259,18 @@ impl EngineMessage {
                     None => None,
                 };
                 let opk_id =
-                    u64::from_be_bytes(bytes[prefix..prefix + 8].try_into().expect("8 octets"));
-                let header = Header::decode(&bytes[prefix..prefix + header_len])
+                    u64::from_be_bytes(bytes[opk_start..header_start].try_into().expect("8 octets"));
+                let header = Header::decode(&bytes[header_start..header_start + header_len])
                     .ok_or(EngineError::Malformed)?;
                 let (kem_ct, ciphertext) = match kem_len {
                     Some(n) => {
                         let mut ct = [0u8; prekeys::KEM_CT_BYTES];
-                        ct.copy_from_slice(&bytes[prefix + header_len..prefix + header_len + n]);
-                        (Some(ct), &bytes[prefix + header_len + n..])
+                        ct.copy_from_slice(
+                            &bytes[header_start + header_len..header_start + header_len + n],
+                        );
+                        (Some(ct), &bytes[header_start + header_len + n..])
                     }
-                    None => (None, &bytes[prefix + header_len..]),
+                    None => (None, &bytes[header_start + header_len..]),
                 };
                 Ok(Self::SessionRequest {
                     sender,
