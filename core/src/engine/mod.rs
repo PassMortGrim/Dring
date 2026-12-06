@@ -1325,10 +1325,8 @@ mod tests {
         // 137 + 1225 = 1362..2450, ou 1446 + 1225 = 2671..3759 avec la
         // signature ML-DSA de la trame 0x04) : rejet implicite, le secret
         // dérivé diffère et l'authentification du message échoue.
-        #[cfg(feature = "pqsig")]
-        envelope.ciphertext[2700] ^= 0xFF;
-        #[cfg(not(feature = "pqsig"))]
-        envelope.ciphertext[1400] ^= 0xFF;
+        let tamper_offset = if cfg!(feature = "pqsig") { 2700 } else { 1400 };
+        envelope.ciphertext[tamper_offset] ^= 0xFF;
         assert!(matches!(bob.receive(&envelope, 1000), Err(EngineError::Crypto)));
     }
 

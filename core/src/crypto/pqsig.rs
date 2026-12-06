@@ -83,7 +83,7 @@ pub fn verify(public: &MldsaPk, message: &[u8], signature: &MldsaSig) -> bool {
     let Ok(sig) = Signature::<MlDsa65>::try_from(signature.as_slice()) else {
         return false;
     };
-    vk.verify(message, &sig)
+    vk.verify(message, &sig).is_ok()
 }
 
 #[cfg(test)]
