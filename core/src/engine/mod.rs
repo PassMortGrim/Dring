@@ -695,13 +695,12 @@ impl DringEngine {
                 sender: self.identity(),
                 eph_pub: eph.public_bytes(),
                 signature: self.identity.sign(&eph.public_bytes()).to_bytes(),
-                // Signature hybride de l'éphémère : un contact qui annonce
-                // une clé ML-DSA exige la seconde signature (deux exigées).
+                // Signature hybride de l'éphémère : toujours produite quand
+                // le moteur possède une clé ML-DSA. Le destinataire l'exige
+                // via le mldsa_pk annoncé dans NOTRE bundle (« deux
+                // signatures exigées », pas de repli vers Ed25519 seul).
                 #[cfg(feature = "pqsig")]
-                mldsa_signature: match contact.mldsa_pk {
-                    Some(_) => Some(self.mldsa.sign(&eph.public_bytes())),
-                    None => None,
-                },
+                mldsa_signature: Some(self.mldsa.sign(&eph.public_bytes())),
                 #[cfg(not(feature = "pqsig"))]
                 mldsa_signature: None,
                 opk_id,
@@ -1140,9 +1139,12 @@ mod tests {
     fn unknown_opk_id_rejected() {
         let (mut alice, mut bob) = linked_pair();
         let mut envelope = alice.send(&bob.identity(), b"test", 1000).unwrap();
-        // Identifiant d'OPK falsifié (octets 129..137 du payload) : hors lot
+        // Identifiant d'OPK falsifié (il suit les signatures : 129..137, ou
+        // 129 + taille ML-DSA sous pqsig, trame 0x04) : hors lot
         // séquentiel -> prekey inconnue, ou OPK différente -> échec crypto.
-        envelope.ciphertext[130] ^= 0xFF;
+        let tamper_offset =
+            if cfg!(feature = "pqsig") { 129 + prekeys::MLDSA_SIG_BYTES + 1 } else { 130 };
+        envelope.ciphertext[tamper_offset] ^= 0xFF;
         assert!(matches!(
             bob.receive(&envelope, 1000),
             Err(EngineError::Prekey) | Err(EngineError::Crypto)
@@ -1326,10 +1328,14 @@ mod tests {
         let (mut alice, mut bob) = linked_pair();
         let mut envelope = alice.send(&bob.identity(), b"pq", 1000).unwrap();
         // Ciphertext ML-KEM de la SPK falsifié (il suit l'en-tête hybride :
-        // 137 + 1225 = 1362..2450, ou 1446 + 1225 = 2671..3759 avec la
+        // 137 + 1225 = 1362..2450, ou 3446 + 1225 = 4671..5759 avec la
         // signature ML-DSA de la trame 0x04) : rejet implicite, le secret
         // dérivé diffère et l'authentification du message échoue.
-        let tamper_offset = if cfg!(feature = "pqsig") { 2700 } else { 1400 };
+        let tamper_offset = if cfg!(feature = "pqsig") {
+            1400 + prekeys::MLDSA_SIG_BYTES
+        } else {
+            1400
+        };
         envelope.ciphertext[tamper_offset] ^= 0xFF;
         assert!(matches!(bob.receive(&envelope, 1000), Err(EngineError::Crypto)));
     }
@@ -1359,6 +1365,13 @@ mod tests {
         alice.add_contact(bob_bundle).expect("bundle");
         bob.add_contact(alice.bundle()).expect("bundle");
         let envelope = alice.send(&bob.identity(), b"classique", 1000).unwrap();
+        // Trame classique 0x01 ; 0x05 sous pqsig : la signature ML-DSA de
+        // l'éphémère part toujours, même vers un pair sans clé KEM ni clé
+        // ML-DSA (le destinataire vérifie avec la nôtre, annoncée dans
+        // notre bundle).
+        #[cfg(feature = "pqsig")]
+        assert_eq!(envelope.ciphertext[0], 0x05);
+        #[cfg(not(feature = "pqsig"))]
         assert_eq!(envelope.ciphertext[0], 0x01);
         bob.receive(&envelope, 1000).unwrap();
         assert_eq!(bob.pending_messages(1000)[0].ciphertext, b"classique");
