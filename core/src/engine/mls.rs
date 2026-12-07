@@ -119,17 +119,16 @@ impl DringEngine {
     ) -> Result<Vec<Envelope>, EngineError> {
         let kp = KeyPackage::from_bytes(package)?;
         let new_identity = kp.identity_pk;
-        let commit = {
+        let (commit, welcome) = {
             let group = self.mls_groups.get_mut(group_id).ok_or(EngineError::UnknownGroup)?;
-            let (commit, welcome) = group.add_member(kp, &mut OsRng)?;
-            let me = self.identity();
-            let mut envelopes = self.mls_fanout_except(group_id, &commit, &[new_identity], now)?;
-            envelopes.push(self.encrypt_to(&new_identity, &welcome, now)?);
-            let _ = me;
-            return Ok(envelopes);
+            group.add_member(kp, &mut OsRng)?
         };
-        let _ = commit;
-        unreachable!()
+        // Le commit part vers les membres actuels (le nouveau l'apprend par
+        // le welcome, qui porte l'état post-commit), le welcome au seul
+        // nouveau membre.
+        let mut envelopes = self.mls_fanout_except(group_id, &commit, &[new_identity], now)?;
+        envelopes.push(self.encrypt_to(&new_identity, &welcome, now)?);
+        Ok(envelopes)
     }
 
     /// Renouvelle ses propres clés dans le groupe (forward secrecy) :
@@ -293,19 +292,10 @@ mod tests {
         let mut alice = DringEngine::new();
         let mut bob = DringEngine::new();
         let mut carol = DringEngine::new();
-        for (a, b) in [
-            (&mut alice as &DringEngine, &bob),
-            (&mut alice as &DringEngine, &carol),
-            (&mut bob as &DringEngine, &carol),
-        ] {
-            let _ = (a, b);
-        }
-        // Les bundles s'échangent dans les deux sens pour chaque paire.
-        let (ab, ac, bc) = (bob.bundle(), carol.bundle(), carol.bundle());
-        alice.add_contact(ab).unwrap();
-        alice.add_contact(ac).unwrap();
+        alice.add_contact(bob.bundle()).unwrap();
+        alice.add_contact(carol.bundle()).unwrap();
         bob.add_contact(alice.bundle()).unwrap();
-        bob.add_contact(bc).unwrap();
+        bob.add_contact(carol.bundle()).unwrap();
         carol.add_contact(alice.bundle()).unwrap();
         carol.add_contact(bob.bundle()).unwrap();
         (alice, bob, carol)
