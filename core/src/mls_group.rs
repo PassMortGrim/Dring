@@ -46,7 +46,7 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use hkdf::{Hkdf, HkdfExtract};
-use rand_core::CryptoRng;
+use rand_core::{CryptoRng, RngCore};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -248,6 +248,8 @@ impl KeyPackage {
     }
 
     fn decode(r: &mut Reader, suite: u8) -> Result<Self, MlsError> {
+        // `mut` utile uniquement pour la branche PQ (clé KEM lue du wire).
+        #[cfg_attr(not(feature = "pqmls"), allow(unused_mut))]
         let mut kp = Self {
             identity_pk: r.arr32()?,
             hpke_pk: r.arr32()?,
@@ -351,6 +353,8 @@ fn hpke_pk_of(sk: &[u8; 32]) -> [u8; 32] {
 /// Clé publique d'un nœud dérivée de son secret, selon la suite
 /// (X25519 scalaire en suite 0, keygen ML-KEM déterministe en suites PQ).
 fn pk_of(sk: &[u8; 32], suite: u8) -> Vec<u8> {
+    #[cfg(not(feature = "pqmls"))]
+    let _ = suite;
     #[cfg(feature = "pqmls")]
     if suite != SUITE_CLASSIC {
         return pqsuite::kem_pk_of(sk).to_vec();
@@ -438,6 +442,15 @@ impl<'a> Reader<'a> {
     fn arr64(&mut self) -> Result<[u8; 64], MlsError> {
         let s = self.take(64)?;
         let mut a = [0u8; 64];
+        a.copy_from_slice(s);
+        Ok(a)
+    }
+    /// Lit exactement N octets (clé et signature ML-DSA du KeyPackage,
+    /// suite 2). N'est référencée que par le chemin pqmls-mldsa.
+    #[cfg(feature = "pqmls-mldsa")]
+    fn arr_n<const N: usize>(&mut self) -> Result<[u8; N], MlsError> {
+        let s = self.take(N)?;
+        let mut a = [0u8; N];
         a.copy_from_slice(s);
         Ok(a)
     }
@@ -599,7 +612,7 @@ impl MlsGroup {
         my_leaf: usize,
         members: &[KeyPackage],
         capacity: usize,
-        rng: &mut impl CryptoRng,
+        rng: &mut impl CryptoRng + RngCore,
     ) -> Result<(MlsGroup, Vec<Vec<u8>>), MlsError> {
         if !suite_supported(suite) {
             return Err(MlsError::UnsupportedSuite);
@@ -764,7 +777,7 @@ impl MlsGroup {
     pub fn add_member(
         &mut self,
         kp: KeyPackage,
-        rng: &mut impl CryptoRng,
+        rng: &mut impl CryptoRng + RngCore,
     ) -> Result<(Vec<u8>, Vec<u8>), MlsError> {
         if kp.suite != self.suite {
             return Err(MlsError::BadBlob);
@@ -797,7 +810,7 @@ impl MlsGroup {
     pub fn remove_member(
         &mut self,
         leaf: usize,
-        rng: &mut impl CryptoRng,
+        rng: &mut impl CryptoRng + RngCore,
     ) -> Result<Vec<u8>, MlsError> {
         if leaf == self.my_leaf {
             return Err(MlsError::BadBlob);
@@ -810,7 +823,7 @@ impl MlsGroup {
     }
 
     /// Renouvelle ses propres clés (forward secrecy) : commit à diffuser.
-    pub fn self_update(&mut self, rng: &mut impl CryptoRng) -> Result<Vec<u8>, MlsError> {
+    pub fn self_update(&mut self, rng: &mut impl CryptoRng + RngCore) -> Result<Vec<u8>, MlsError> {
         self.issue_update(ChangeKind::Update, self.my_leaf, None, rng)
     }
 
@@ -1094,7 +1107,7 @@ impl MlsGroup {
         &self,
         leaf: usize,
         recipient: &KeyPackage,
-        rng: &mut impl CryptoRng,
+        rng: &mut impl CryptoRng + RngCore,
     ) -> Result<Vec<u8>, MlsError> {
         let mut payload = Vec::new();
         payload.extend_from_slice(&self.group_id);
@@ -1149,7 +1162,7 @@ impl MlsGroup {
         kind: ChangeKind,
         target: usize,
         added_kp: Option<KeyPackage>,
-        rng: &mut impl CryptoRng,
+        rng: &mut impl CryptoRng + RngCore,
     ) -> Result<Vec<u8>, MlsError> {
         let leaf_count = self.leaf_count();
         let mut ps = [0u8; 32];
@@ -1263,7 +1276,7 @@ impl MlsGroup {
     fn context(&self) -> Vec<u8> {
         context_of(self.group_id, self.epoch, self.leaf_count(), self.suite)
     }
-
+}
 
 #[cfg(test)]
 mod tests {
@@ -1530,5 +1543,4 @@ mod tests {
         // Le commit légitime reste applicable.
         assert!(matches!(g1.apply_commit(&commit), Ok(_)));
     }
-}
 }

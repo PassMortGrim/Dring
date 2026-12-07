@@ -58,6 +58,10 @@ pub enum MlsError {
     /// Cette identité est déjà membre du groupe.
     #[error("MLS : membre déjà présent")]
     DuplicateMember,
+    /// Ciphersuite non compilée dans cette construction (feature cargo
+    /// absente) : le blob ou le groupe ne peut pas être interprété.
+    #[error("MLS : ciphersuite non supportée par cette construction")]
+    UnsupportedSuite,
 }
 
 // ---------------------------------------------------------------------------
@@ -413,7 +417,7 @@ pub mod pqsuite {
         info: &[u8],
         aad: &[u8],
         plaintext: &[u8],
-        rng: &mut impl CryptoRng,
+        rng: &mut impl CryptoRng + RngCore,
     ) -> Result<(Vec<u8>, Vec<u8>), MlsError> {
         let ek_arr =
             Array::<u8, <Ek as EncodedSizeUser>::EncodedSize>::try_from(pk).map_err(|_| MlsError::BadBlob)?;
