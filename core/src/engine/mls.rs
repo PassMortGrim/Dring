@@ -244,12 +244,14 @@ impl DringEngine {
                 Ok(())
             }
             Some(&mls_group::APP_TAG) => {
-                if frame.len() < 54 {
+                // Trame 0x23 : [tag][gid 32][epoch 8][seq 8][feuille 4],
+                // sans octet de suite (cf. MlsGroup::encrypt).
+                if frame.len() < 53 {
                     return Err(EngineError::Malformed);
                 }
                 let mut gid = [0u8; 32];
-                gid.copy_from_slice(&frame[2..34]);
-                let seq = u64::from_be_bytes(frame[42..50].try_into().expect("8 octets"));
+                gid.copy_from_slice(&frame[1..33]);
+                let seq = u64::from_be_bytes(frame[41..49].try_into().expect("8 octets"));
                 let (sender, plaintext) = {
                     let group = self.mls_groups.get_mut(&gid).ok_or(EngineError::UnknownGroup)?;
                     let (leaf, plaintext) = group.decrypt(frame)?;
@@ -301,21 +303,14 @@ mod tests {
         (alice, bob, carol)
     }
 
-    /// Remet chaque enveloppe au bon moteur selon le destinataire.
-    fn deliver(
-        envelopes: &[Envelope],
-        alice: &mut DringEngine,
-        bob: &mut DringEngine,
-        carol: &mut DringEngine,
-        now: u64,
-    ) {
+    /// Remet chaque enveloppe au moteur correspondant au destinataire.
+    fn deliver(envelopes: &[Envelope], engines: &mut [&mut DringEngine], now: u64) {
         for env in envelopes {
-            if env.recipient == alice.identity() {
-                alice.receive(env, now).unwrap();
-            } else if env.recipient == bob.identity() {
-                bob.receive(env, now).unwrap();
-            } else {
-                carol.receive(env, now).unwrap();
+            for engine in engines.iter_mut() {
+                if engine.identity() == env.recipient {
+                    engine.receive(env, now).unwrap();
+                    break;
+                }
             }
         }
     }
@@ -334,14 +329,14 @@ mod tests {
             .map(|(identity, welcome)| alice.encrypt_to(identity, welcome, 1000).unwrap())
             .collect();
         assert_eq!(welcomes.len(), 2);
-        deliver(&welcomes, &mut alice, &mut bob, &mut carol, 1000);
+        deliver(&welcomes, &mut [&mut alice, &mut bob, &mut carol], 1000);
         assert_eq!(bob.mls_group_ids(), vec![(gid, 1)]);
         assert_eq!(carol.mls_group_ids(), vec![(gid, 1)]);
         // Message du fondateur : les deux invités le lisent, avec la bonne
         // identité MLS d'expéditeur.
-        let envs = alice.mls_send(&gid, b"salut a tous", 1001).unwrap();
-        assert_eq!(envs.len(), 2);
-        deliver(&envs, &mut alice, &mut bob, &mut carol, 1001);
+        let first = alice.mls_send(&gid, b"salut a tous", 1001).unwrap();
+        assert_eq!(first.len(), 2);
+        deliver(&first, &mut [&mut alice, &mut bob, &mut carol], 1001);
         assert_eq!(bob.pending_messages(1001)[0].ciphertext, b"salut a tous");
         assert_eq!(bob.pending_messages(1001)[0].sender, alice.identity());
         assert_eq!(carol.pending_messages(1001)[0].ciphertext, b"salut a tous");
@@ -349,13 +344,13 @@ mod tests {
         // a la nouvelle epoque par Alice et Carol.
         let commits = bob.mls_self_update(&gid, 1002).unwrap();
         assert_eq!(commits.len(), 2);
-        deliver(&commits, &mut alice, &mut bob, &mut carol, 1002);
+        deliver(&commits, &mut [&mut alice, &mut bob, &mut carol], 1002);
         let envs = bob.mls_send(&gid, b"apres update", 1003).unwrap();
-        deliver(&envs, &mut alice, &mut bob, &mut carol, 1003);
+        deliver(&envs, &mut [&mut alice, &mut bob, &mut carol], 1003);
         assert_eq!(alice.pending_messages(1003)[0].ciphertext, b"apres update");
         assert_eq!(carol.pending_messages(1003)[0].ciphertext, b"apres update");
-        // Dedup : rejouer la meme enveloppe est refuse.
-        assert!(matches!(bob.receive(&envs[0], 1004), Err(EngineError::Duplicate)));
+        // Dedup : rejouer un message deja recu (celui d'Alice) est refuse.
+        assert!(matches!(bob.receive(&first[0], 1004), Err(EngineError::Duplicate)));
     }
 
     #[test]
@@ -374,21 +369,21 @@ mod tests {
             .iter()
             .map(|(identity, welcome)| alice.encrypt_to(identity, welcome, 1000).unwrap())
             .collect();
-        deliver(&welcomes, &mut alice, &mut bob, &mut carol, 1000);
+        deliver(&welcomes, &mut [&mut alice, &mut bob, &mut carol, &mut dave], 1000);
         // Dave rejoint : commit vers Bob, welcome vers Dave.
         let envs = alice.mls_add_member(&gid, &dave.mls_key_package(), 1001).unwrap();
         assert_eq!(envs.len(), 2);
-        deliver(&envs, &mut alice, &mut bob, &mut carol, 1001);
+        deliver(&envs, &mut [&mut alice, &mut bob, &mut carol, &mut dave], 1001);
         // Message du fondateur : Bob et Dave le lisent, Carol pas concernee.
         let envs = alice.mls_send(&gid, b"bienvenue dave", 1002).unwrap();
         assert_eq!(envs.len(), 2);
-        deliver(&envs, &mut alice, &mut bob, &mut carol, 1002);
+        deliver(&envs, &mut [&mut alice, &mut bob, &mut carol, &mut dave], 1002);
         assert_eq!(bob.pending_messages(1002)[0].ciphertext, b"bienvenue dave");
         assert_eq!(dave.pending_messages(1002)[0].ciphertext, b"bienvenue dave");
         assert!(carol.pending_messages(1002).is_empty());
         // Dave repond : Bob lit (la session Dave->Bob existe).
         let envs = dave.mls_send(&gid, b"merci", 1003).unwrap();
-        deliver(&envs, &mut alice, &mut bob, &mut carol, 1003);
+        deliver(&envs, &mut [&mut alice, &mut bob, &mut carol, &mut dave], 1003);
         assert_eq!(bob.pending_messages(1003)[0].ciphertext, b"merci");
     }
 
@@ -396,9 +391,10 @@ mod tests {
     fn mls_rejects_unknown_group_frames() {
         let (mut alice, mut bob, _carol) = linked();
         // Un 0x23 pour un groupe inconnu est refuse net.
-        let mut frame = vec![mls_group::APP_TAG, mls_group::SUITE_CLASSIC];
+        // 0x23 : [tag][gid 32][epoch 8][seq 8][feuille 4] (53 octets min).
+        let mut frame = vec![mls_group::APP_TAG];
         frame.extend_from_slice(&[7u8; 32]);
-        frame.extend_from_slice(&[0u8; 40]);
+        frame.extend_from_slice(&[0u8; 20]);
         assert!(matches!(
             bob.handle_mls_frame(&frame, 1, 1000, 1000),
             Err(EngineError::UnknownGroup)
