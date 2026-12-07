@@ -456,12 +456,126 @@ impl DringEngine {
             })
             .collect()
     }
+
+    // -----------------------------------------------------------------------
+    // Groupes MLS (engine/mls.rs) : KeyPackages, welcomes, commits.
+    // -----------------------------------------------------------------------
+
+    /// KeyPackage MLS encodé de ce moteur (octets bruts), à remettre à un
+    /// fondateur de groupe.
+    pub fn mls_key_package(&self) -> Vec<u8> {
+        self.lock().mls_key_package()
+    }
+
+    /// Crée un groupe MLS dont ce moteur est le fondateur : un KeyPackage
+    /// encodé par invité. Renvoie l'identifiant du groupe (hex) et un
+    /// welcome par invité, à transmettre pairwise (le receive du
+    /// destinataire déclenche le join).
+    pub fn mls_create_group(&self, member_packages: Vec<Vec<u8>>) -> Result<MlsGroupCreated> {
+        let created = self
+            .lock()
+            .mls_create_group(&member_packages)
+            .map_err(|err| DringError::Engine(err.to_string()))?;
+        Ok(MlsGroupCreated {
+            group_id: hex(&created.group_id),
+            welcomes: created
+                .welcomes
+                .iter()
+                .map(|(to, welcome)| MlsWelcome { to: hex(to), welcome: welcome.clone() })
+                .collect(),
+        })
+    }
+
+    /// Rejoint un groupe MLS à partir d'un welcome reçu hors flux ; le
+    /// receive le fait déjà automatiquement. Renvoie l'identifiant (hex).
+    pub fn mls_join(&self, welcome: Vec<u8>) -> Result<String> {
+        let id = self
+            .lock()
+            .mls_join(&welcome)
+            .map_err(|err| DringError::Engine(err.to_string()))?;
+        Ok(hex(&id))
+    }
+
+    /// Ajoute un membre (KeyPackage encodé) : commit vers les membres
+    /// actuels, welcome vers le nouveau. Les enveloppes partent aussi via
+    /// transmissions_due.
+    pub fn mls_add_member(&self, group_id: String, package: Vec<u8>, now: u64) -> Result<Vec<Vec<u8>>> {
+        let group_id = unhex32(&group_id)?;
+        self.lock()
+            .mls_add_member(&group_id, &package, now)
+            .map(|envelopes| envelopes.iter().map(|envelope| envelope.to_bytes()).collect())
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Renouvelle ses clés dans le groupe (commit vers tous les membres).
+    pub fn mls_self_update(&self, group_id: String, now: u64) -> Result<Vec<Vec<u8>>> {
+        let group_id = unhex32(&group_id)?;
+        self.lock()
+            .mls_self_update(&group_id, now)
+            .map(|envelopes| envelopes.iter().map(|envelope| envelope.to_bytes()).collect())
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Retire un membre par son identité (hex) : commit vers les restants.
+    pub fn mls_remove_member(&self, group_id: String, identity: String, now: u64) -> Result<Vec<Vec<u8>>> {
+        let group_id = unhex32(&group_id)?;
+        let identity = unhex32(&identity)?;
+        self.lock()
+            .mls_remove_member(&group_id, &identity, now)
+            .map(|envelopes| envelopes.iter().map(|envelope| envelope.to_bytes()).collect())
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Chiffre un message de groupe (0x23) et le diffuse pairwise.
+    pub fn mls_send(&self, group_id: String, text: String, now: u64) -> Result<Vec<Vec<u8>>> {
+        let group_id = unhex32(&group_id)?;
+        self.lock()
+            .mls_send(&group_id, text.as_bytes(), now)
+            .map(|envelopes| envelopes.iter().map(|envelope| envelope.to_bytes()).collect())
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
+    /// Groupes MLS connus (état volatile) : identifiant (hex) et époque.
+    pub fn mls_groups(&self) -> Vec<MlsGroupSummary> {
+        self.lock()
+            .mls_group_ids()
+            .into_iter()
+            .map(|(id, epoch)| MlsGroupSummary { group_id: hex(&id), epoch })
+            .collect()
+    }
 }
 
 impl DringEngine {
     fn lock(&self) -> std::sync::MutexGuard<'_, CoreEngine> {
         self.inner.lock().expect("moteur corrompu")
     }
+}
+
+/// Welcome MLS à transmettre au membre visé (hors flux pairwise).
+#[derive(uniffi::Record)]
+pub struct MlsWelcome {
+    /// Identité Ed25519 du destinataire (hex).
+    pub to: String,
+    /// Trame welcome 0x22 brute.
+    pub welcome: Vec<u8>,
+}
+
+/// Groupe MLS créé par ce moteur (fondateur).
+#[derive(uniffi::Record)]
+pub struct MlsGroupCreated {
+    /// Identifiant du groupe (hex).
+    pub group_id: String,
+    /// Un welcome par invité, dans l'ordre des invités.
+    pub welcomes: Vec<MlsWelcome>,
+}
+
+/// Groupe MLS connu du moteur (état volatile).
+#[derive(uniffi::Record)]
+pub struct MlsGroupSummary {
+    /// Identifiant du groupe (hex).
+    pub group_id: String,
+    /// Époque courante du groupe.
+    pub epoch: u64,
 }
 
 #[cfg(test)]

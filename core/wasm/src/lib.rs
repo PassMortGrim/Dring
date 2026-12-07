@@ -418,6 +418,135 @@ pub fn engine_send_group(handle: u32, group_id: String, text: String, now: Optio
     })
 }
 
+fn hex_envelopes(envelopes: &[Envelope]) -> Vec<String> {
+    envelopes.iter().map(|envelope| hex(&envelope.to_bytes())).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Groupes MLS (engine/mls.rs) : KeyPackages, welcomes, commits, messages.
+// ---------------------------------------------------------------------------
+
+/// KeyPackage MLS encodé de ce moteur (hex), à remettre à un fondateur.
+#[wasm_bindgen]
+pub fn engine_mls_key_package(handle: u32) -> Result<String, JsError> {
+    with_engine(handle, |e| Ok(hex(&e.mls_key_package())))
+}
+
+/// Crée un groupe MLS dont ce moteur est le fondateur : `member_packages`
+/// est un tableau JSON de KeyPackages hex (un par invité). Renvoie
+/// { groupId, welcomes: [{ to, welcome }] } ; les welcomes partent en
+/// pairwise (le receive du destinataire déclenche le join).
+#[wasm_bindgen]
+pub fn engine_mls_create_group(handle: u32, member_packages: String) -> Result<String, JsError> {
+    let parsed: Vec<String> = serde_json::from_str(&member_packages)
+        .map_err(|_| JsError::new("tableau JSON de KeyPackages hex attendu"))?;
+    let packages: Vec<Vec<u8>> = parsed.iter().map(|p| unhex(p)).collect::<Result<Vec<_>, _>>()?;
+    with_engine(handle, |e| {
+        let created = e
+            .mls_create_group(&packages)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        let welcomes: Vec<_> = created
+            .welcomes
+            .iter()
+            .map(|(to, welcome)| json!({ "to": hex(to), "welcome": hex(welcome) }))
+            .collect();
+        Ok(json!({ "groupId": hex(&created.group_id), "welcomes": welcomes }).to_string())
+    })
+}
+
+/// Rejoint un groupe MLS à partir d'un welcome (hex) reçu hors flux ;
+/// le receive le fait déjà automatiquement.
+#[wasm_bindgen]
+pub fn engine_mls_join(handle: u32, welcome: String) -> Result<String, JsError> {
+    let welcome = unhex(&welcome)?;
+    with_engine(handle, |e| {
+        let id = e
+            .mls_join(&welcome)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(json!({ "groupId": hex(&id) }).to_string())
+    })
+}
+
+/// Ajoute un membre (KeyPackage hex) : commit vers les membres actuels,
+/// welcome vers le nouveau. Renvoie les enveloppes (tableau d'hex), déjà
+/// en file d'envoi (due).
+#[wasm_bindgen]
+pub fn engine_mls_add_member(
+    handle: u32,
+    group_id: String,
+    package: String,
+    now: Option<u64>,
+) -> Result<String, JsError> {
+    let group_id = unhex32(&group_id)?;
+    let package = unhex(&package)?;
+    let now = now.unwrap_or_else(now_secs);
+    with_engine(handle, |e| {
+        let envelopes = e
+            .mls_add_member(&group_id, &package, now)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(json!(hex_envelopes(&envelopes)).to_string())
+    })
+}
+
+/// Renouvelle ses clés dans le groupe : commit vers tous les membres.
+#[wasm_bindgen]
+pub fn engine_mls_self_update(handle: u32, group_id: String, now: Option<u64>) -> Result<String, JsError> {
+    let group_id = unhex32(&group_id)?;
+    let now = now.unwrap_or_else(now_secs);
+    with_engine(handle, |e| {
+        let envelopes = e
+            .mls_self_update(&group_id, now)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(json!(hex_envelopes(&envelopes)).to_string())
+    })
+}
+
+/// Retire un membre par son identité (hex) : commit vers les restants.
+#[wasm_bindgen]
+pub fn engine_mls_remove_member(
+    handle: u32,
+    group_id: String,
+    identity: String,
+    now: Option<u64>,
+) -> Result<String, JsError> {
+    let group_id = unhex32(&group_id)?;
+    let identity = unhex32(&identity)?;
+    let now = now.unwrap_or_else(now_secs);
+    with_engine(handle, |e| {
+        let envelopes = e
+            .mls_remove_member(&group_id, &identity, now)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(json!(hex_envelopes(&envelopes)).to_string())
+    })
+}
+
+/// Chiffre un message de groupe (0x23) et le diffuse pairwise ; renvoie
+/// les enveloppes (tableau d'hex), déjà en file d'envoi (due).
+#[wasm_bindgen]
+pub fn engine_mls_send(handle: u32, group_id: String, text: String, now: Option<u64>) -> Result<String, JsError> {
+    let group_id = unhex32(&group_id)?;
+    let now = now.unwrap_or_else(now_secs);
+    with_engine(handle, |e| {
+        let envelopes = e
+            .mls_send(&group_id, text.as_bytes(), now)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(json!(hex_envelopes(&envelopes)).to_string())
+    })
+}
+
+/// Groupes MLS connus : [{ groupId, epoch }], trié par groupe.
+#[wasm_bindgen]
+pub fn engine_mls_groups(handle: u32) -> Result<String, JsError> {
+    with_engine(handle, |e| {
+        let groups: Vec<_> = e
+            .mls_group_ids()
+            .into_iter()
+            .map(|(id, epoch)| json!({ "groupId": hex(&id), "epoch": epoch }))
+            .collect();
+        Ok(json!(groups).to_string())
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Fichiers et notes vocales : chunks E2EE pairwise (cf. engine/files.rs).
 // ---------------------------------------------------------------------------
