@@ -271,8 +271,8 @@ impl KeyPackage {
             kp.kem_pk = r.take(len)?.to_vec();
             #[cfg(feature = "pqmls-mldsa")]
             if suite == SUITE_PQ_MLDSA {
-                kp.mldsa_pk = Some(r.arr_n::<prekeys::MLDSA_PK_BYTES>()?);
-                kp.mldsa_signature = Some(r.arr_n::<prekeys::MLDSA_SIG_BYTES>()?);
+                kp.mldsa_pk = Some(r.arr_n::<{ prekeys::MLDSA_PK_BYTES }>()?);
+                kp.mldsa_signature = Some(r.arr_n::<{ prekeys::MLDSA_SIG_BYTES }>()?);
             }
         }
         Ok(kp)
