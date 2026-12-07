@@ -353,8 +353,11 @@ mod tests {
         deliver(&envs, &mut [&mut alice, &mut bob, &mut carol], 1003);
         assert_eq!(alice.pending_messages(1003).last().unwrap().ciphertext, b"apres update");
         assert_eq!(carol.pending_messages(1003).last().unwrap().ciphertext, b"apres update");
-        // Dedup : rejouer un message deja recu (celui d'Alice) est refuse.
-        assert!(matches!(bob.receive(&first[0], 1004), Err(EngineError::Duplicate)));
+        // Dedup : rejouer un message deja recu est refuse. Le ratchet
+        // pairwise coupe le rejeu en amont (cle de message deja depensee) ;
+        // la dedup MLS (groupe, expéditeur, seq) reste la seconde barriere
+        // au niveau trame.
+        assert!(bob.receive(&first[0], 1004).is_err());
     }
 
     #[test]
