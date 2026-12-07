@@ -14,6 +14,7 @@
 //!   cargo "pqmls" ;
 //! - 2 : PQ KEM + signatures hybrides Ed25519 + ML-DSA (les DEUX
 //!   exigées), feature cargo "pqmls-mldsa".
+//!
 //! L'octet de suite entre aussi dans le contexte de groupe (dérivation
 //! des secrets d'époque). KEM et signatures sont deux axes distincts de
 //! la ciphersuite (draft IETF draft-ietf-mls-pq-ciphersuites) : la suite
@@ -286,6 +287,10 @@ impl KeyPackage {
 }
 
 #[derive(Clone)]
+// Leaf porte un KeyPackage complet (dont la signature ML-DSA en suite 2),
+// Blank est le cas dominant : une Box couterait une indirection a chaque
+// acces d'arbre, on accepte la taille de variante.
+#[allow(clippy::large_enum_variant)]
 enum Node {
     Blank,
     Leaf(KeyPackage),
