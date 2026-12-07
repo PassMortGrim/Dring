@@ -373,7 +373,7 @@ pub mod pqsuite {
     use ml_kem::array::Array;
     use ml_kem::kem::{Decapsulate, Encapsulate};
     use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
-    use rand_core::CryptoRng;
+    use rand_core::{CryptoRng, RngCore};
     use sha2::Sha256;
 
     use super::MlsError;
@@ -417,7 +417,7 @@ pub mod pqsuite {
         info: &[u8],
         aad: &[u8],
         plaintext: &[u8],
-        rng: &mut impl CryptoRng + RngCore,
+        rng: &mut (impl CryptoRng + RngCore),
     ) -> Result<(Vec<u8>, Vec<u8>), MlsError> {
         let ek_arr =
             Array::<u8, <Ek as EncodedSizeUser>::EncodedSize>::try_from(pk).map_err(|_| MlsError::BadBlob)?;

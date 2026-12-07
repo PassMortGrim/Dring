@@ -612,7 +612,7 @@ impl MlsGroup {
         my_leaf: usize,
         members: &[KeyPackage],
         capacity: usize,
-        rng: &mut impl CryptoRng + RngCore,
+        rng: &mut (impl CryptoRng + RngCore),
     ) -> Result<(MlsGroup, Vec<Vec<u8>>), MlsError> {
         if !suite_supported(suite) {
             return Err(MlsError::UnsupportedSuite);
@@ -777,7 +777,7 @@ impl MlsGroup {
     pub fn add_member(
         &mut self,
         kp: KeyPackage,
-        rng: &mut impl CryptoRng + RngCore,
+        rng: &mut (impl CryptoRng + RngCore),
     ) -> Result<(Vec<u8>, Vec<u8>), MlsError> {
         if kp.suite != self.suite {
             return Err(MlsError::BadBlob);
@@ -810,7 +810,7 @@ impl MlsGroup {
     pub fn remove_member(
         &mut self,
         leaf: usize,
-        rng: &mut impl CryptoRng + RngCore,
+        rng: &mut (impl CryptoRng + RngCore),
     ) -> Result<Vec<u8>, MlsError> {
         if leaf == self.my_leaf {
             return Err(MlsError::BadBlob);
@@ -823,7 +823,7 @@ impl MlsGroup {
     }
 
     /// Renouvelle ses propres clés (forward secrecy) : commit à diffuser.
-    pub fn self_update(&mut self, rng: &mut impl CryptoRng + RngCore) -> Result<Vec<u8>, MlsError> {
+    pub fn self_update(&mut self, rng: &mut (impl CryptoRng + RngCore)) -> Result<Vec<u8>, MlsError> {
         self.issue_update(ChangeKind::Update, self.my_leaf, None, rng)
     }
 
@@ -1107,7 +1107,7 @@ impl MlsGroup {
         &self,
         leaf: usize,
         recipient: &KeyPackage,
-        rng: &mut impl CryptoRng + RngCore,
+        rng: &mut (impl CryptoRng + RngCore),
     ) -> Result<Vec<u8>, MlsError> {
         let mut payload = Vec::new();
         payload.extend_from_slice(&self.group_id);
@@ -1162,7 +1162,7 @@ impl MlsGroup {
         kind: ChangeKind,
         target: usize,
         added_kp: Option<KeyPackage>,
-        rng: &mut impl CryptoRng + RngCore,
+        rng: &mut (impl CryptoRng + RngCore),
     ) -> Result<Vec<u8>, MlsError> {
         let leaf_count = self.leaf_count();
         let mut ps = [0u8; 32];
