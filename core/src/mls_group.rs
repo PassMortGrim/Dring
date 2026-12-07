@@ -188,11 +188,17 @@ impl KeyPackage {
             #[cfg(feature = "pqmls-mldsa")]
             mldsa_signature: None,
         };
+        // La clé publique ML-DSA fait partie du matériau signé : elle doit
+        // être posée AVANT le calcul des deux signatures (règle « deux
+        // signatures exigées » de la suite 2).
+        #[cfg(feature = "pqmls-mldsa")]
+        if let Some(mldsa) = mldsa {
+            kp.mldsa_pk = Some(mldsa.public_bytes());
+        }
         let msg = kp.signed_material().expect("matériau de suite valide");
         kp.signature = sk.sign(&msg).to_bytes();
         #[cfg(feature = "pqmls-mldsa")]
         if let Some(mldsa) = mldsa {
-            kp.mldsa_pk = Some(mldsa.public_bytes());
             kp.mldsa_signature = Some(mldsa.sign(&msg));
         }
         kp
