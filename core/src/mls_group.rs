@@ -51,9 +51,9 @@ use rand_core::{CryptoRng, RngCore};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
-const COMMIT_TAG: u8 = 0x21;
-const WELCOME_TAG: u8 = 0x22;
-const APP_TAG: u8 = 0x23;
+pub const COMMIT_TAG: u8 = 0x21;
+pub const WELCOME_TAG: u8 = 0x22;
+pub const APP_TAG: u8 = 0x23;
 
 const KIND_ADD: u8 = 1;
 const KIND_UPDATE: u8 = 2;
@@ -284,6 +284,33 @@ impl KeyPackage {
         }
         Ok(kp)
     }
+
+    /// Encodage complet pour échange moteur : [suite][corps encode()].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(129);
+        out.push(self.suite);
+        self.encode(&mut out);
+        out
+    }
+
+    /// Décodage depuis [Self::to_bytes] (la suite est vérifiée d'abord).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MlsError> {
+        let (suite, body) = bytes.split_first().ok_or(MlsError::BadBlob)?;
+        if !suite_supported(*suite) {
+            return Err(MlsError::UnsupportedSuite);
+        }
+        let mut r = Reader::new(body);
+        let kp = Self::decode(&mut r, *suite)?;
+        r.done(body.len())?;
+        Ok(kp)
+    }
+}
+
+/// KeyPackage signé pour la suite donnée, clé HPKE (ou KEM en suites PQ)
+/// dérivée du secret de feuille : cas d'usage moteur, la feuille est
+/// déterministe et stable d'un lancement à l'autre.
+pub fn leaf_key_package(identity_sk: &[u8; 32], leaf_sk: &[u8; 32], suite: u8) -> KeyPackage {
+    KeyPackage::sign_suite(identity_sk, hpke_pk_of(leaf_sk), leaf_sk, suite)
 }
 
 #[derive(Clone)]

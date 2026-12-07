@@ -51,8 +51,10 @@ use std::collections::{HashMap, HashSet};
 
 pub mod files;
 pub mod groups;
+pub mod mls;
 
 use groups::{Group, GROUP_TAG};
+use crate::mls_group;
 
 use crate::crypto::ratchet::{Header, Session};
 use crate::crypto::keys;
@@ -99,6 +101,10 @@ pub enum EngineError {
     PqUnsupported,
     #[error("message hybride ML-DSA reçu mais la feature pqsig est désactivée")]
     PqSigUnsupported,
+    #[error("MLS : {0}")]
+    Mls(#[from] crate::mls::MlsError),
+    #[error("membre MLS inconnu")]
+    MlsUnknownMember,
 }
 
 /// Bundle public d'identité, à partager par QR code ou lien d'invitation.
@@ -329,6 +335,10 @@ pub struct DringEngine {
     groups: HashMap<[u8; 32], Group>,
     /// Déduplication des messages de groupe : (groupe, expéditeur, seq).
     group_seen: HashSet<([u8; 32], [u8; 32], u64)>,
+    /// Groupes MLS (engine/mls.rs) : état en mémoire volatile.
+    mls_groups: HashMap<[u8; 32], mls_group::MlsGroup>,
+    /// Dédup des messages MLS : (groupe, expéditeur, seq).
+    mls_seen: HashSet<([u8; 32], [u8; 32], u64)>,
     /// Fichiers en cours de réception (chunks E2EE à réassembler).
     incoming_files: HashMap<([u8; 32], [u8; 8]), files::IncomingFile>,
     /// Fichiers complets à consommer par le client (prise unique).
@@ -415,6 +425,8 @@ impl DringEngine {
             sessions: HashMap::new(),
             groups: HashMap::new(),
             group_seen: HashSet::new(),
+            mls_groups: HashMap::new(),
+            mls_seen: HashSet::new(),
             incoming_files: HashMap::new(),
             completed_files: Vec::new(),
             outbox: Outbox::default(),
@@ -871,6 +883,16 @@ impl DringEngine {
         // passage dans la boîte de réception de texte.
         if plaintext.first() == Some(&files::ATTACHMENT_TAG) {
             self.handle_file_chunk(sender, &plaintext, now)?;
+            return Ok(());
+        }
+        // Groupes MLS (engine/mls.rs) : trames 0x21 (commit), 0x22 (welcome)
+        // et 0x23 (message) traitées par le sous-module. Un commit ou un
+        // welcome ne passe PAS en boîte ; un 0x23 y arrive déchiffré.
+        if matches!(
+            plaintext.first(),
+            Some(&mls_group::COMMIT_TAG) | Some(&mls_group::WELCOME_TAG) | Some(&mls_group::APP_TAG)
+        ) {
+            self.handle_mls_frame(&plaintext, envelope.id, envelope.created_at, now)?;
             return Ok(());
         }
         // En local, le champ ciphertext porte le message déchiffré :
