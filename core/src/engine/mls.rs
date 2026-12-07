@@ -340,15 +340,19 @@ mod tests {
         assert_eq!(bob.pending_messages(1001)[0].ciphertext, b"salut a tous");
         assert_eq!(bob.pending_messages(1001)[0].sender, alice.identity());
         assert_eq!(carol.pending_messages(1001)[0].ciphertext, b"salut a tous");
-        // Bob se renouvelle : le commit passe, le message suivant est lisible
-        // a la nouvelle epoque par Alice et Carol.
+        // Bob se renouvelle : le commit passe, le message suivant est
+        // lisible a la nouvelle epoque par Alice et Carol. Bundles
+        // rafraîchis avant l'envoi : l'OPK enregistrée pour Carol a pu être
+        // consommée par le SessionRequest d'Alice (une OPK, une fois).
+        bob.add_contact(alice.bundle()).unwrap();
+        bob.add_contact(carol.bundle()).unwrap();
         let commits = bob.mls_self_update(&gid, 1002).unwrap();
         assert_eq!(commits.len(), 2);
         deliver(&commits, &mut [&mut alice, &mut bob, &mut carol], 1002);
         let envs = bob.mls_send(&gid, b"apres update", 1003).unwrap();
         deliver(&envs, &mut [&mut alice, &mut bob, &mut carol], 1003);
-        assert_eq!(alice.pending_messages(1003)[0].ciphertext, b"apres update");
-        assert_eq!(carol.pending_messages(1003)[0].ciphertext, b"apres update");
+        assert_eq!(alice.pending_messages(1003).last().unwrap().ciphertext, b"apres update");
+        assert_eq!(carol.pending_messages(1003).last().unwrap().ciphertext, b"apres update");
         // Dedup : rejouer un message deja recu (celui d'Alice) est refuse.
         assert!(matches!(bob.receive(&first[0], 1004), Err(EngineError::Duplicate)));
     }
@@ -381,10 +385,14 @@ mod tests {
         assert_eq!(bob.pending_messages(1002)[0].ciphertext, b"bienvenue dave");
         assert_eq!(dave.pending_messages(1002)[0].ciphertext, b"bienvenue dave");
         assert!(carol.pending_messages(1002).is_empty());
-        // Dave repond : Bob lit (la session Dave->Bob existe).
+        // Dave repond : il part de bundles rafraîchis, ceux enregistrés a
+        // l'annonce ont pu voir leurs OPK consommées par les SessionRequest
+        // d'Alice (une OPK, une fois). Bob lit le message qui suit.
+        dave.add_contact(alice.bundle()).unwrap();
+        dave.add_contact(bob.bundle()).unwrap();
         let envs = dave.mls_send(&gid, b"merci", 1003).unwrap();
         deliver(&envs, &mut [&mut alice, &mut bob, &mut carol, &mut dave], 1003);
-        assert_eq!(bob.pending_messages(1003)[0].ciphertext, b"merci");
+        assert_eq!(bob.pending_messages(1003).last().unwrap().ciphertext, b"merci");
     }
 
     #[test]
