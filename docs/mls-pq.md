@@ -1,6 +1,7 @@
-# MLS post-quantique : ciphersuite PQ (scope, v0)
+# MLS post-quantique : ciphersuite PQ (scope v0, implémentation v1)
 
-Statut : scope validé par Cédric Pellet le 06/12/2026 (point 4b du plan).
+Statut : IMPLÉMENTÉ et CI verte (8/8, commit 0802243, run #201 du 07/12/2026).
+Scope validé par Cédric Pellet le 06/12/2026 (point 4b du plan).
 Précédent : docs/mls-v0.md (fondations RFC 9420), docs/mls-v1.md (client MLS
 maison), docs/pqx-v0.md (PQXDH pairwise).
 
@@ -17,7 +18,7 @@ de message.
 1. Feature cargo INDÉPENDANTE `pqmls` (orthogonale à `pq` et `pqsig`) :
 
    ```toml
-   pqmls = ["dep:ml-kem-det"]          # KEM ML-KEM-768 dans l'arbre
+   pqmls = ["dep:ml-kem"]              # KEM ML-KEM-768 dans l'arbre
    pqmls-mldsa = ["pqmls", "pqsig"]    # + signatures hybrides Ed25519+ML-DSA
    ```
 
@@ -51,9 +52,13 @@ AEAD et hachage inchangés dans toutes les suites : AES-256-GCM, HKDF-SHA256.
 
 L'arbre v1 dérive chaque clé publique HPKE du secret de nœud (32 o) :
 `node_pk = X25519(path_expand(secret))`. Une clé ML-KEM n'est pas une image scalaire du secret, MAIS ml-kem 0.2.3 expose
-`KemCore::generate_deterministic(d, z)` (crate feature `deterministic`,
-dépendance renommée `ml-kem-det` pour ne pas activer `deterministic` pour
-`pq`) :
+`KemCore::generate_deterministic(d, z)` (crate feature `deterministic`).
+Note d'implémentation : la dep `ml-kem` ne peut être déclarée qu'une fois
+par Cargo.toml, donc la feature `deterministic` est activée pour toute la
+crate (pq inclus). C'est sans effet : elle ne fait qu'EXPOSER
+generate_deterministic, la génération `generate(&mut OsRng)` du PQXDH reste
+aléatoire. Déclarer la même crate sous deux noms (`ml-kem` + `ml-kem-det`)
+est refusé par cargo (run #193).
 
 - `d` = HKDF(secret, info "dring-mls-pq-node-d"), `z` = HKDF(secret,
   info "dring-mls-pq-node-z") ;
@@ -84,8 +89,9 @@ dépendance renommée `ml-kem-det` pour ne pas activer `deterministic` pour
 ### Commits et welcomes
 
 - Commit : [0x21][cipher_suite u8][corps v1] ; la signature Ed25519 couvre
-  le corps, la signature ML-DSA (suite 2) couvre le même corps et suit la
-  première.
+  le corps, la signature ML-DSA (suite 2) couvre le corps ET la signature Ed25519
+  qui le précède (le blob est signé en [corps][sig_ed][sig_mldsa], la
+  ML-DSA couvre [corps][sig_ed]), et suit la première.
 - Welcome : [0x22][cipher_suite u8][corps chiffré vers le KeyPackage du
   nouveau membre, chiffré avec la KEM de sa suite].
 - Message 0x23 : inchangé, la suite vient de l'état du groupe.
@@ -99,7 +105,8 @@ dépendance renommée `ml-kem-det` pour ne pas activer `deterministic` pour
   chantier de souveraineté ; optimisation différée (pas de compréhension
   du coût BLE/LoRa à ce stade, à mesurer sur matériel).
 
-## Tests visés
+## Tests visés (réalisés : pq_suite_lifecycle, pq_mldsa_suite_lifecycle,
+## pq_mldsa_rejects_forgery_and_stripping, unsupported_suite_rejected)
 
 1. roundtrip suite 1 : new_group/join/add/remove/self_update, encrypt/decrypt.
 2. roundtrip suite 2 : idem + double signature exigée.
