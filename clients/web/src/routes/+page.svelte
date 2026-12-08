@@ -4,7 +4,7 @@
   import { applyMode, mode, peerId, relayPubkey, relayUrl, remotePeerId, signalBase, theme } from '$lib/stores';
   import { createDemoBridge } from '$lib/bridge/demo';
   import { createWasmBridge } from '$lib/bridge/wasm';
-  import type { DringBridge, EngineHandle, GroupInfo, GroupMessageJson, IdentityBundleJson, PendingMessage } from '$lib/bridge/types';
+  import type { DringBridge, EngineHandle, GroupInfo, GroupMessageJson, IdentityBundleJson, MlsGroupInfo, PendingMessage } from '$lib/bridge/types';
   import { RelayClient, envelopeIdFromHex, type RelayStatus } from '$lib/transport/relay';
   import { P2PClient, type P2pStatus } from '$lib/transport/webrtc';
   import { BleClient, bleSupported, type BleStatus } from '$lib/transport/ble';
@@ -57,6 +57,12 @@
   let groups: GroupInfo[] = [];
   let groupName = '';
   let groupMembers: string[] = [];
+  // Groupes MLS : identifiants affichés + KeyPackages collés (l'état
+  // moteur est volatile, les welcomes reçus rétablissent les groupes).
+  let mlsGroups: MlsGroupInfo[] = [];
+  let activeMls = '';
+  let mlsPackages: string[] = [];
+  let mlsPackageInput = '';
   let fileInput: HTMLInputElement | null = null;
   let recording = false;
   let mediaRecorder: MediaRecorder | null = null;
@@ -104,7 +110,9 @@ let contactMldsaSpkSig = '';
   let bleMtu = 0;
 
   /** Fil visible : messages du contact ou du groupe actif, dans l'ordre. */
-  $: thread = activeGroup
+  $: thread = activeMls
+    ? history.filter((m) => m.peer === 'm:' + activeMls).sort((a, b) => a.id - b.id)
+    : activeGroup
     ? history.filter((m) => m.group === activeGroup).sort((a, b) => a.id - b.id)
     : history.filter((m) => m.peer === activeContact && !m.group).sort((a, b) => a.id - b.id);
 
@@ -310,6 +318,7 @@ let contactMldsaSpkSig = '';
     if (!bridge || !engine) return;
     bundleJson = JSON.stringify(bridge.myBundle(engine));
     mergePending();
+    refreshMls();
   }
 
   function shortHex(hex: string): string {
@@ -391,6 +400,11 @@ let contactMldsaSpkSig = '';
         }
       }
     }
+    // Groupes MLS : liste affichée et paquets collés persistés ; les
+    // groupes réels se rétablissent à la réception des welcomes.
+    mlsGroups = (await kvGet<MlsGroupInfo[]>('mls-groups')) ?? [];
+    mlsPackages = (await kvGet<string[]>('mls-packages')) ?? [];
+    refreshMls();
     activeContact = contacts[0]?.bundle.identity ?? '';
     if (!$peerId) peerId.set(crypto.randomUUID());
 
@@ -703,6 +717,10 @@ let contactMldsaSpkSig = '';
   function send() {
     if (!bridge || !engine || !draft.trim()) return;
     const text = draft.trim();
+    if (activeMls && bridge.mlsSend) {
+      sendMlsMessage(text);
+      return;
+    }
     if (activeGroup && bridge.sendGroup) {
       sendGroupMessage(text);
       return;
@@ -748,6 +766,118 @@ let contactMldsaSpkSig = '';
       void syncBle();
     } catch (e) {
       contactError = 'Envoi groupe impossible : ' + (e as Error).message;
+    }
+  }
+
+  // ----- MLS : chiffré de groupe à epochs (core/mls_group.rs) -----
+
+  function refreshMls() {
+    if (!bridge?.mlsGroups || !engine) return;
+    try {
+      mlsGroups = bridge.mlsGroups(engine);
+      void kvSet('mls-groups', mlsGroups);
+    } catch {
+      // État MLS indisponible : la liste affichée est conservée.
+    }
+  }
+
+  function copyMlsPackage() {
+    if (!bridge?.mlsKeyPackage || !engine) return;
+    contactError = '';
+    try {
+      const pkg = bridge.mlsKeyPackage(engine);
+      if (navigator.clipboard) navigator.clipboard.writeText(pkg);
+    } catch (e) {
+      contactError = 'KeyPackage MLS impossible : ' + (e as Error).message;
+    }
+  }
+
+  function addMlsPackage() {
+    const pkg = mlsPackageInput.trim();
+    if (!pkg) return;
+    if (!mlsPackages.includes(pkg)) {
+      mlsPackages = [...mlsPackages, pkg];
+      void kvSet('mls-packages', mlsPackages);
+    }
+    mlsPackageInput = '';
+  }
+
+  function createMlsGroup() {
+    contactError = '';
+    if (!bridge?.mlsCreateGroup || !engine || mlsPackages.length === 0) return;
+    try {
+      const created = bridge.mlsCreateGroup(engine, mlsPackages);
+      // Welcomes hors flux : chiffrés pairwise (sendFrame), les transports
+      // existants les pompent comme les autres enveloppes.
+      if (bridge.sendFrame) {
+        for (const w of created.welcomes) {
+          bridge.sendFrame(engine, w.to, w.welcome);
+        }
+      }
+      activeMls = created.groupId;
+      activeContact = '';
+      activeGroup = '';
+      refreshMls();
+      void syncRelay();
+      void syncP2p();
+      void syncBle();
+    } catch (e) {
+      contactError = 'Groupe MLS impossible : ' + (e as Error).message;
+    }
+  }
+
+  function inviteMls() {
+    contactError = '';
+    if (!bridge?.mlsAddMember || !engine || !activeMls) return;
+    const pkg = mlsPackageInput.trim() || mlsPackages[mlsPackages.length - 1] || '';
+    if (!pkg) {
+      contactError = 'Collez le KeyPackage du nouvel invité';
+      return;
+    }
+    try {
+      bridge.mlsAddMember(engine, activeMls, pkg);
+      if (!mlsPackages.includes(pkg)) {
+        mlsPackages = [...mlsPackages, pkg];
+        void kvSet('mls-packages', mlsPackages);
+      }
+      mlsPackageInput = '';
+      refreshMls();
+      void syncRelay();
+      void syncP2p();
+      void syncBle();
+    } catch (e) {
+      contactError = 'Invitation MLS impossible : ' + (e as Error).message;
+    }
+  }
+
+  function renewMls() {
+    contactError = '';
+    if (!bridge?.mlsSelfUpdate || !engine || !activeMls) return;
+    try {
+      bridge.mlsSelfUpdate(engine, activeMls);
+      refreshMls();
+      void syncRelay();
+      void syncP2p();
+      void syncBle();
+    } catch (e) {
+      contactError = 'Renouvellement MLS impossible : ' + (e as Error).message;
+    }
+  }
+
+  /** Envoi MLS : chiffré d'époque, une enveloppe par membre (outbox). */
+  function sendMlsMessage(text: string) {
+    if (!bridge?.mlsSend || !engine || !activeMls) return;
+    try {
+      bridge.mlsSend(engine, activeMls, text);
+      draft = '';
+      history = [...history, { id: Date.now(), sender: myIdentity, peer: 'm:' + activeMls, text }].slice(-HISTORY_LIMIT);
+      void kvSet('history', history);
+      setTimeout(refresh, 800);
+      void syncRelay();
+      void syncP2p();
+      void syncBle();
+    } catch (e) {
+      contactError = 'Envoi MLS impossible : ' + (e as Error).message;
     }
   }
 
@@ -882,6 +1012,49 @@ let contactMldsaSpkSig = '';
         </p>
       {:else}
         <p class="muted-note">Requiert le moteur WASM compilé.</p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>Groupes MLS (epochs, invitation par KeyPackage)</h2>
+      {#if bridge?.kind === 'wasm' && bridge.mlsCreateGroup}
+        <button on:click={copyMlsPackage}>Copier mon KeyPackage MLS</button>
+        <ul>
+          {#each mlsGroups as g (g.groupId)}
+            <li>
+              <button
+                class:active={g.groupId === activeMls}
+                on:click={() => { activeMls = g.groupId; activeContact = ''; activeGroup = ''; refresh(); }}
+              >
+                MLS · {g.groupId.slice(0, 12)}… · époque {g.epoch}
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <details>
+          <summary>Créer un groupe MLS (KeyPackages des invités)</summary>
+          <input placeholder="Coller un KeyPackage MLS (hex)" bind:value={mlsPackageInput} />
+          <button on:click={addMlsPackage}>+ paquet</button>
+          <button on:click={createMlsGroup}>Créer ({mlsPackages.length} paquet(s))</button>
+        </details>
+        {#if activeMls}
+          <details>
+            <summary>Inviter / renouveler dans le groupe MLS actif</summary>
+            <input placeholder="KeyPackage du nouvel invité (hex)" bind:value={mlsPackageInput} />
+            <button on:click={inviteMls}>Inviter</button>
+            <button on:click={renewMls}>Renouveler mes clés</button>
+          </details>
+        {/if}
+        <p class="muted-note">
+          MLS : chiffré de groupe à epochs (TreeKEM). Chacun publie son
+          KeyPackage (« Copier mon KeyPackage MLS », transmettez-le au
+          fondateur), qui crée le groupe avec ces paquets ; les welcomes
+          partent chiffrés pairwise et le receive rejoint automatiquement.
+          En v0, les messages MLS reçus s'affichent dans le fil du pair
+          émetteur.
+        </p>
+      {:else}
+        <p class="muted-note">Requiert le moteur WASM compilé (MLS).</p>
       {/if}
     </section>
 
