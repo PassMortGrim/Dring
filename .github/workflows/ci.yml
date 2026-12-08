@@ -220,7 +220,7 @@ jobs:
         run: |
           set -o pipefail
           set +e
-          cargo test --manifest-path core/android/Cargo.toml 2>&1 | tee /tmp/test-android.log
+          cargo test --manifest-path core/android/Cargo.toml --features p2p 2>&1 | tee /tmp/test-android.log
           code=$?
           echo "::notice::android_bytes=$(wc -c < /tmp/test-android.log) code=$code"
           if [ $code -ne 0 ]; then
@@ -232,7 +232,7 @@ jobs:
         run: |
           set -o pipefail
           set +e
-          cargo build --manifest-path core/android/Cargo.toml --lib 2>&1 | tee /tmp/build-android.log
+          cargo build --manifest-path core/android/Cargo.toml --features p2p --lib 2>&1 | tee /tmp/build-android.log
           build=$?
           if [ $build -ne 0 ]; then
             echo "::error::build cdylib échoué (code $build)"
@@ -264,7 +264,7 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cd core
-          cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib
+          cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib --features p2p
       - name: Générer les bindings Kotlin (UniFFI)
         run: |
           set -o pipefail

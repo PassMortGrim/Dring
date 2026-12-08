@@ -14,6 +14,7 @@
 //! persistées par l'application (recommandation : Android Keystore) ;
 //! elles ne quittent jamais le terminal.
 
+#[cfg(feature = "p2p")]
 pub mod p2p;
 
 use std::sync::Mutex;

@@ -294,12 +294,12 @@ impl DringP2p {
     /// le fil principal ; les événements remontent via events().
     pub fn publish(&self, dest: String, text: String) -> Result<()> {
         let dest = unhex32(&dest)?;
-        let handle = self
-            .inner
-            .lock()
-            .expect("p2p corrompu")
-            .as_ref()
-            .ok_or_else(|| DringError::Invalid("P2P non démarré".into()))?;
+        // Le garde-fou vit dans une liaison : un guard temporaire en chaîne
+        // serait libéré avant la fin de l'instruction (E0716).
+        let guard = self.inner.lock().expect("p2p corrompu");
+        let Some(handle) = guard.as_ref() else {
+            return Err(DringError::Invalid("P2P non démarré".into()));
+        };
         handle
             .cmd_tx
             .send(Cmd::Publish { dest, text })
