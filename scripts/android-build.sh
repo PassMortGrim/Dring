@@ -30,7 +30,7 @@ for abi in $ABIS; do
   ARGS+=(-t "$abi")
 done
 (cd "$ROOT/core" && cargo ndk "${ARGS[@]}" -o "$APP/src/main/jniLibs" \
-  build --release --manifest-path android/Cargo.toml --lib)
+  build --release --manifest-path android/Cargo.toml --lib --features p2p)
 
 echo "== Generation des bindings Kotlin (UniFFI) =="
 SO=""

@@ -14,7 +14,11 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.Base64
 import org.json.JSONObject
+import android.os.Handler
+import android.os.Looper
 import uniffi.dring_android.DringEngine
+import uniffi.dring_android.DringP2p
+import uniffi.dring_android.P2pEvent
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
@@ -37,6 +41,9 @@ class MainActivity : Activity() {
     private lateinit var bundleView: EditText
     private var engine: DringEngine? = null
     private var dest: String? = null
+    private var p2p: DringP2p? = null
+    private var drainActif = false
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -148,6 +155,59 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun drainerEvenements() {
+        val p = p2p ?: return
+        for (ev in p.events()) {
+            when (ev) {
+                is P2pEvent.MessageReceived ->
+                    log("[P2P/" + ev.fil + "] " + raccourci(ev.sender) + " : " + ev.text)
+                is P2pEvent.PeerDiscovered ->
+                    log("[P2P] Pair découvert : " + ev.peerId)
+                is P2pEvent.Connected ->
+                    log("[P2P] Connecté : " + ev.peerId)
+                is P2pEvent.Refused ->
+                    log("[P2P] Refusé (" + ev.fil + ") : " + ev.detail)
+            }
+        }
+    }
+
+    private fun boucleDrain() {
+        if (!drainActif) return
+        try { drainerEvenements() } catch (_: Throwable) { }
+        handler.postDelayed({ boucleDrain() }, 500)
+    }
+
+    private fun demarrerP2p(portTexte: String, fil: String) {
+        val e = engine
+        if (e == null) { log("Crée d'abord un moteur"); return }
+        if (p2p != null) { log("P2P déjà démarré"); return }
+        val port = portTexte.trim().toIntOrNull() ?: 4001
+        val objet = DringP2p()
+        val peerId = objet.start(e, port.toUInt(), listOf(if (fil.isBlank()) "general" else fil.trim()))
+        p2p = objet
+        drainActif = true
+        boucleDrain()
+        log("P2P démarré (écoute tcp/" + port + "), PeerId : " + peerId)
+        log("Sur le même LAN, l'autre téléphone sera découvert par mDNS. Les messages via P2P sont chiffrés par le moteur (X3DH + Double Ratchet).")
+    }
+
+    private fun arreterP2p() {
+        drainActif = false
+        p2p?.stop()
+        p2p = null
+        log("P2P arrêté")
+    }
+
+    private fun envoyerP2p(texte: String) {
+        val p = p2p
+        if (p == null) { log("Démarre d'abord le P2P"); return }
+        val d = dest
+        if (d == null) { log("Ajoute d'abord le bundle du pair"); return }
+        if (texte.isBlank()) { return }
+        p.publish(d, texte)
+        log("Envoyé via P2P : " + texte)
+    }
+
     private fun buildUi() {
         val defile = ScrollView(this)
         val colonne = LinearLayout(this)
@@ -202,6 +262,26 @@ class MainActivity : Activity() {
         colonne.addView(champEnveloppe)
         colonne.addView(bouton("Déchiffrer l'enveloppe") {
             recevoir(champEnveloppe.text.toString())
+        })
+
+        // Transport P2P (LAN/libp2p) : même moteur, enveloppes 0x30 par gossip.
+        val titreP2p = TextView(this)
+        titreP2p.text = "Transport P2P (LAN, mDNS + gossip)"
+        titreP2p.textSize = 15f
+        titreP2p.setPadding(0, 24, 0, 8)
+        colonne.addView(titreP2p)
+        val champPort = champ("Port TCP (4001)")
+        champPort.setText("4001")
+        val champFil = champ("Fil (general)")
+        champFil.setText("general")
+        colonne.addView(champPort)
+        colonne.addView(champFil)
+        colonne.addView(bouton("Démarrer P2P (LAN)") {
+            demarrerP2p(champPort.text.toString(), champFil.text.toString())
+        })
+        colonne.addView(bouton("Arrêter P2P") { arreterP2p() })
+        colonne.addView(bouton("Envoyer via P2P (destinataire = contact)") {
+            envoyerP2p(champMessage.text.toString())
         })
         colonne.addView(logView)
 

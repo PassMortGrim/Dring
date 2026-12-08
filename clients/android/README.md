@@ -44,4 +44,21 @@ deux téléphones :
    transmettez-la à l'autre téléphone.
 4. Collez-la, « Déchiffrer » : le message déchiffré s'affiche.
 
-Étape suivante : transport P2P (LAN/libp2p) branché au même moteur.
+## Transport P2P (LAN, libp2p)
+
+Le module `DringP2p` (feature cargo `p2p`, active dans le script et la CI
+Android, absente d'iOS) branche le même moteur E2EE au swarm libp2p :
+découverte mDNS en LAN, diffusion gossip, bootstrap kademlia. Procédure
+de test sur deux téléphones :
+
+1. deux téléphones sur le même Wi-Fi, l'app ouverte des deux côtés ;
+2. échange des bundles comme ci-dessus (« Copier mon bundle » puis
+   « Ajouter le contact ») : le premier contact devient le destinataire ;
+3. « Démarrer P2P (LAN) » des deux côtés (mDNS + dial automatique) ;
+4. « Envoyer via P2P » : le message est chiffré par le moteur (X3DH +
+   Double Ratchet) puis transporté dans l'enveloppe 0x30 par gossip ;
+   la réception s'affiche dans le journal.
+
+Les événements (pairs découverts, connexions, messages, rejets) sont
+drainés toutes les 500 ms. `ring` n'étant pas compilable pour iOS depuis
+Linux (xcrun requis), la feature reste hors des builds iOS.
