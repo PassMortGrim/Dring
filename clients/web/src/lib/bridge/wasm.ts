@@ -7,7 +7,7 @@
 // Tant que ce dossier n'existe pas, createWasmBridge renvoie null et
 // l'interface bascule en mode démonstration.
 
-import type { DringBridge, EngineHandle, FileReceivedJson, FileSentJson, GroupInfo, IdentityBundleJson, PendingMessage } from './types';
+import type { DringBridge, EngineHandle, FileReceivedJson, FileSentJson, GroupInfo, IdentityBundleJson, MlsGroupCreatedJson, MlsGroupInfo, PendingMessage } from './types';
 
 interface WasmEngineInfo {
   handle: number;
@@ -128,6 +128,46 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
 
     takeFiles(handle): FileReceivedJson[] {
       return JSON.parse(wasm.engine_take_files(handle.id)) as FileReceivedJson[];
+    },
+
+    sendFrame(handle, peer, frameHex): string {
+      return wasm.engine_send_frame(handle.id, peer, frameHex) as string;
+    },
+
+    mlsKeyPackage(handle): string {
+      return wasm.engine_mls_key_package(handle.id) as string;
+    },
+
+    mlsCreateGroup(handle, memberPackages): MlsGroupCreatedJson {
+      return JSON.parse(
+        wasm.engine_mls_create_group(handle.id, JSON.stringify(memberPackages))
+      ) as MlsGroupCreatedJson;
+    },
+
+    mlsJoin(handle, welcomeHex): string {
+      return (
+        JSON.parse(wasm.engine_mls_join(handle.id, welcomeHex)) as { groupId: string }
+      ).groupId;
+    },
+
+    mlsAddMember(handle, groupId, packageHex): string[] {
+      return JSON.parse(wasm.engine_mls_add_member(handle.id, groupId, packageHex)) as string[];
+    },
+
+    mlsSelfUpdate(handle, groupId): string[] {
+      return JSON.parse(wasm.engine_mls_self_update(handle.id, groupId)) as string[];
+    },
+
+    mlsRemoveMember(handle, groupId, identity): string[] {
+      return JSON.parse(wasm.engine_mls_remove_member(handle.id, groupId, identity)) as string[];
+    },
+
+    mlsSend(handle, groupId, text): string[] {
+      return JSON.parse(wasm.engine_mls_send(handle.id, groupId, text)) as string[];
+    },
+
+    mlsGroups(handle): MlsGroupInfo[] {
+      return JSON.parse(wasm.engine_mls_groups(handle.id)) as MlsGroupInfo[];
     },
 
     engineSecrets(handle) {

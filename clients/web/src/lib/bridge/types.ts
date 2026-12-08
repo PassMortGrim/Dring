@@ -33,6 +33,30 @@ export interface GroupInfo {
   members: string[];
 }
 
+/** Welcome MLS à transmettre au membre visé (hors flux pairwise). */
+export interface MlsWelcomeJson {
+  /** Identité Ed25519 du destinataire (hex). */
+  to: string;
+  /** Trame welcome 0x22 (hex). */
+  welcome: string;
+}
+
+/** Groupe MLS créé par ce moteur (fondateur). */
+export interface MlsGroupCreatedJson {
+  /** Identifiant du groupe (hex). */
+  groupId: string;
+  /** Un welcome par invité, dans l'ordre des invités. */
+  welcomes: MlsWelcomeJson[];
+}
+
+/** Groupe MLS connu du moteur (état volatile). */
+export interface MlsGroupInfo {
+  /** Identifiant du groupe (hex). */
+  groupId: string;
+  /** Époque courante. */
+  epoch: number;
+}
+
 /** Résultat d'un envoi de fichier (chunks E2EE pairwise). */
 export interface FileSentJson {
   /** Identifiant de transfert (hex). */
@@ -121,6 +145,24 @@ export interface DringBridge {
   sendFile?(handle: EngineHandle, peer: string, mime: string, name: string, data: Uint8Array): FileSentJson;
   /** Fichiers complets reçus (une seule prise). */
   takeFiles?(handle: EngineHandle): FileReceivedJson[];
+  /** Chiffre une trame brute (MLS hors flux) ; renvoie l'enveloppe (hex). */
+  sendFrame?(handle: EngineHandle, peer: string, frameHex: string): string;
+  /** KeyPackage MLS encodé de ce moteur (hex), à remettre à un fondateur. */
+  mlsKeyPackage?(handle: EngineHandle): string;
+  /** Crée un groupe MLS ; renvoie { groupId, welcomes }. */
+  mlsCreateGroup?(handle: EngineHandle, memberPackages: string[]): MlsGroupCreatedJson;
+  /** Rejoint un groupe MLS depuis un welcome reçu hors flux (hex). */
+  mlsJoin?(handle: EngineHandle, welcomeHex: string): string;
+  /** Ajoute un membre : commit vers les actuels, welcome vers le nouveau. */
+  mlsAddMember?(handle: EngineHandle, groupId: string, packageHex: string): string[];
+  /** Renouvelle ses clés MLS (commit vers tous les membres). */
+  mlsSelfUpdate?(handle: EngineHandle, groupId: string): string[];
+  /** Retire un membre par son identité (hex). */
+  mlsRemoveMember?(handle: EngineHandle, groupId: string, identity: string): string[];
+  /** Chiffre un message de groupe MLS (0x23) et diffuse pairwise. */
+  mlsSend?(handle: EngineHandle, groupId: string, text: string): string[];
+  /** Groupes MLS connus : [{ groupId, epoch }]. */
+  mlsGroups?(handle: EngineHandle): MlsGroupInfo[];
   /** Secrets de clés à persister (IndexedDB) ; null en mode démo. */
   engineSecrets?(handle: EngineHandle): EngineSecrets | null;
   /** Restaure un moteur depuis des clés persistées ; null si indisponible. */

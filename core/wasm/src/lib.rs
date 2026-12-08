@@ -547,6 +547,21 @@ pub fn engine_mls_groups(handle: u32) -> Result<String, JsError> {
     })
 }
 
+/// Chiffre une trame brute (MLS hors flux : welcome d'invitation...) pour
+/// un contact ; renvoie l'enveloppe (hex), déjà en file d'envoi (due).
+#[wasm_bindgen]
+pub fn engine_send_frame(handle: u32, peer: String, frame_hex: String, now: Option<u64>) -> Result<String, JsError> {
+    let peer = unhex32(&peer)?;
+    let frame = unhex(&frame_hex)?;
+    let now = now.unwrap_or_else(now_secs);
+    with_engine(handle, |e| {
+        let envelope = e
+            .send_frame(&peer, &frame, now)
+            .map_err(|err| JsError::new(&err.to_string()))?;
+        Ok(hex(&envelope.to_bytes()))
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Fichiers et notes vocales : chunks E2EE pairwise (cf. engine/files.rs).
 // ---------------------------------------------------------------------------
