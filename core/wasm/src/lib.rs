@@ -556,7 +556,7 @@ pub fn engine_send_frame(handle: u32, peer: String, frame_hex: String, now: Opti
     let now = now.unwrap_or_else(now_secs);
     with_engine(handle, |e| {
         let envelope = e
-            .send_frame(&peer, &frame, now)
+            .send(&peer, &frame, now)
             .map_err(|err| JsError::new(&err.to_string()))?;
         Ok(hex(&envelope.to_bytes()))
     })
