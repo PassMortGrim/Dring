@@ -101,6 +101,43 @@ enveloppe E2EE opaque : aucune clé ne circule en GATT.
   enveloppe côté moteur.
 - Latence mesurée (envoi → réception), à documenter ici après mesure.
 
+## Test P2P sur deux téléphones (Wi-Fi local)
+
+Ce test valide la pile libp2p embarquée dans l'APK Android
+(mDNS découverte + dial direct), sans aucun serveur.
+
+### Prérequis
+
+- Deux téléphones Android sur le même réseau Wi-Fi (pas besoin
+  d'Internet, pas de relais).
+- L'APK de la CI : artefact du job « Client Android (APK) »
+  (github.com/PassMortGrim/Dring, onglet Actions, run vert le plus
+  récent), installé sur les deux téléphones.
+
+### Procédure
+
+1. Lancer Dring sur les deux téléphones.
+2. Sur le téléphone A : « Copier mon bundle ». Sur le téléphone B :
+   « Ajouter le contact » et coller le bundle. C'est l'échange de
+   bundles X3DH qui établit la session chiffrée.
+3. Sur les deux téléphones : « Démarrer P2P (LAN) ». Chaque téléphone
+   s'annonce en mDNS et tente le dial vers les pairs découverts.
+4. Attendre l'affichage de la connexion P2P (état visible dans la
+   section P2P).
+5. Téléphone A : choisir le fil du contact B, écrire un message,
+   « Envoyer via P2P » (trame 0x30, chiffrée X3DH + Double Ratchet).
+6. Vérifier sur B : le message arrive dans le fil P2P, marqué
+   [P2P]. Faire l'essai dans l'autre sens.
+
+### Critères de réussite P2P
+
+- Les deux téléphones se découvrent via mDNS en moins de 30 s.
+- Le dial aboutit et l'état P2P passe à connecté des deux côtés.
+- Un message envoyé via P2P est reçu et déchiffré sur l'autre
+  téléphone, sans aucun serveur ni relais en jeu.
+- Après redémarrage d'une application, les prekeys sont
+  régénérées : ré-échanger les bundles avant de renvoyer.
+
 ## Limites connues (à ce stade)
 
 - La fragmentation applicative multi-MeshPacket (plus de 233 octets)
