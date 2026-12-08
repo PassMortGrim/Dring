@@ -17,7 +17,14 @@ name = "uniffi-bindgen"
 path = "src/uniffi-bindgen.rs"
 
 [dependencies]
-dring-core = { path = "..", default-features = false, features = ["noise", "pq", "pqsig"] }
+dring-core = { path = "..", default-features = false, features = ["noise", "pq", "pqsig", "libp2p"] }
+futures = "0.3"
+libp2p = { version = "0.54", default-features = false, features = [
+    "tokio", "tcp", "noise", "yamux", "gossipsub", "macros", "mdns",
+    "kad",
+] }
 serde_json = "1"
+sha2 = "0.10"
 thiserror = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "net"] }
 uniffi = { version = "0.28", features = ["cli"] }

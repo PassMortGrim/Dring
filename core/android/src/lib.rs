@@ -14,6 +14,8 @@
 //! persistées par l'application (recommandation : Android Keystore) ;
 //! elles ne quittent jamais le terminal.
 
+pub mod p2p;
+
 use std::sync::Mutex;
 
 use dring_core::crypto::prekeys;
