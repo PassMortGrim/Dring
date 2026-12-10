@@ -63,6 +63,10 @@
   let activeMls = '';
   let mlsPackages: string[] = [];
   let mlsPackageInput = '';
+  // Sécurité du fil : cadenas + panneau de détails (méthode, réseau, safety number).
+  let securityOpen = false;
+  let safetyNumber = '';
+  let safetyError = '';
   let fileInput: HTMLInputElement | null = null;
   let recording = false;
   let mediaRecorder: MediaRecorder | null = null;
@@ -115,6 +119,30 @@ let contactMldsaSpkSig = '';
     : activeGroup
     ? history.filter((m) => m.group === activeGroup).sort((a, b) => a.id - b.id)
     : history.filter((m) => m.peer === activeContact && !m.group).sort((a, b) => a.id - b.id);
+
+  /** Cadenas : vert dès qu'un fil est ouvert (le chiffrement est forcé dans Dring). */
+  $: lockOn = !!(activeContact || activeGroup || activeMls);
+
+  /** Session E2EE déjà établie avec le contact du fil (rafraîchi à chaque message). */
+  $: sessionOk = sessionProbe(history.length);
+  function sessionProbe(_rev: number): boolean {
+    if (!engine || !bridge?.hasSession || !activeContact) return false;
+    try {
+      return bridge.hasSession(engine, activeContact);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Réseau actuellement susceptible de porter les enveloppes du fil. */
+  $: networkLabel =
+    bleStatus === 'connected'
+      ? 'Bluetooth LE (sans Internet)'
+      : p2pStatus === 'connected'
+      ? 'P2P direct (WebRTC)'
+      : relayStatus === 'connected'
+      ? 'relais distant chiffré (Noise, sealed sender)'
+      : 'aucun transport connecté — envoi différé jusqu\'à la reconnexion';
 
   /** Détecte une copie de synchro inter-appareils dans un texte reçu. */
   function parseSyncText(text: string): SyncPayload | null {
@@ -714,6 +742,21 @@ let contactMldsaSpkSig = '';
     bleStatus = 'disconnected';
   }
 
+  /** Ouvre ou ferme le panneau sécurité du fil visible (charge le safety number). */
+  function toggleSecurity() {
+    securityOpen = !securityOpen;
+    if (!securityOpen) return;
+    safetyNumber = '';
+    safetyError = '';
+    if (!activeMls && !activeGroup && engine && activeContact && bridge?.safetyNumber) {
+      try {
+        safetyNumber = bridge.safetyNumber(engine, activeContact);
+      } catch (e) {
+        safetyError = (e as Error).message;
+      }
+    }
+  }
+
   function send() {
     if (!bridge || !engine || !draft.trim()) return;
     const text = draft.trim();
@@ -1160,7 +1203,21 @@ let contactMldsaSpkSig = '';
   </aside>
 
   <main class="chat panel">
-    {#if activeContact || activeGroup}
+    {#if activeContact || activeGroup || activeMls}
+      <div class="thread-head">
+        <button
+          class="lock"
+          title="Sécurité du fil : chiffrement, réseau, safety number"
+          on:click={toggleSecurity}
+        >{lockOn ? '🔒' : '🔓'}</button>
+        {#if activeMls}
+          <span class="thread-title">Groupe MLS</span>
+        {:else if activeGroup}
+          <span class="thread-title">{groups.find((g) => g.id === activeGroup)?.name ?? 'Groupe'}</span>
+        {:else}
+          <span class="thread-title">{activeContact.slice(0, 12)}…{activeContact.slice(-4)}{sessionOk ? '' : ' (session au 1er message)'}</span>
+        {/if}
+      </div>
       <div class="messages">
         {#each thread as m (m.sender + ':' + m.id)}
           <div class="bubble" class:out={m.sender === myIdentity}>
@@ -1177,6 +1234,26 @@ let contactMldsaSpkSig = '';
           </div>
         {/each}
       </div>
+      {#if securityOpen}
+        <div class="security-panel">
+          <p class="security-title">🔒 Chiffrement de bout en bout (non désactivable)</p>
+          <p>Méthode : {activeMls ? 'MLS (RFC 9420), AES-256-GCM, secrets d\'époque' : activeGroup ? 'Double Ratchet pairwise (un chiffrement par membre)' : 'PQXDH (X3DH + ML-KEM-768) + Double Ratchet'}</p>
+          <p>Réseau : {networkLabel}</p>
+          {#if activeMls}
+            <p>{mlsGroups.length} groupe(s) MLS connu(s) — époques visibles dans la section Groupes MLS.</p>
+          {:else if activeGroup}
+            <p>{groups.find((g) => g.id === activeGroup)?.members.length ?? 0} membre(s), messages chiffrés séparément pour chacun.</p>
+          {:else if safetyNumber}
+            <p class="muted-note">Safety number — comparez-le avec votre contact hors bande :</p>
+            <code class="safety">{safetyNumber}</code>
+          {:else}
+            <p class="muted-note">La session s'établira au premier message échangé.</p>
+          {/if}
+          {#if safetyError}
+            <p class="muted-note">Erreur : {safetyError}</p>
+          {/if}
+        </div>
+      {/if}
       <form class="composer" on:submit|preventDefault={send}>
         {#if bridge?.sendFile && activeContact}
           <input
