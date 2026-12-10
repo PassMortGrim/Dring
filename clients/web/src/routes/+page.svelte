@@ -100,6 +100,9 @@ let contactMldsaSpkSig = '';
   let relay: RelayClient | null = null;
   let relayStatus: RelayStatus = 'disconnected';
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  // Annuaire de bundles du relais : identité demandée + statut affiché.
+  let annuaireIdentity = '';
+  let annuaireStatus = '';
 
   // Transport P2P WebRTC (DataChannel direct, Noise par-dessus).
   let p2p: P2PClient | null = null;
@@ -743,6 +746,57 @@ let contactMldsaSpkSig = '';
   }
 
   /** Ouvre ou ferme le panneau sécurité du fil visible (charge le safety number). */
+  /** Annuaire du relais : publie notre bundle (les contacts peuvent
+   * nous ajouter par identité, sans copier-coller). */
+  async function publierAnnuaire() {
+    if (!relay || !engine) return;
+    try {
+      const ok = await relay.putBundle(myIdentity, bundleJson);
+      annuaireStatus = ok
+        ? "Bundle publié dans l'annuaire : les contacts peuvent vous ajouter par identité."
+        : 'Dépôt refusé par le relais.';
+    } catch (e) {
+      annuaireStatus = 'Erreur annuaire : ' + (e as Error).message;
+    }
+  }
+
+  /** Annuaire du relais : récupère le bundle d'une identité et ajoute
+   * le contact (les signatures du bundle restent vérifiées par le
+   * moteur ; on exige en plus la correspondance de l'identité). */
+  async function ajouterAnnuaire() {
+    if (!relay) {
+      annuaireStatus = "Connecte d'abord le relais.";
+      return;
+    }
+    const id = annuaireIdentity.trim().toLowerCase();
+    if (id.length !== 64) {
+      annuaireStatus = 'Identité : 64 caractères hexadécimaux attendus.';
+      return;
+    }
+    try {
+      const json = await relay.getBundle(id);
+      if (!json) {
+        annuaireStatus = "Aucun bundle pour cette identité dans l'annuaire.";
+        return;
+      }
+      const bundle = parseBundleJson(json);
+      if (!bundle) {
+        annuaireStatus = "Bundle de l'annuaire illisible.";
+        return;
+      }
+      if (bundle.identity.toLowerCase() !== id) {
+        annuaireStatus = "Le bundle reçu ne correspond pas à cette identité (annuaire falsifié ?).";
+        return;
+      }
+      if (applyPayload(json)) {
+        addContact();
+        annuaireStatus = "Contact ajouté depuis l'annuaire.";
+      }
+    } catch (e) {
+      annuaireStatus = 'Erreur annuaire : ' + (e as Error).message;
+    }
+  }
+
   function toggleSecurity() {
     securityOpen = !securityOpen;
     if (!securityOpen) return;
@@ -1116,6 +1170,20 @@ let contactMldsaSpkSig = '';
             {relayLabels[relayStatus]}{relay && relay.encrypted ? ' · Noise' : ''}{relay && relay.pinnedVerified ? ' · épinglé' : ''}
           </span>
         </div>
+        <div class="relay-row">
+          <input
+            bind:value={annuaireIdentity}
+            placeholder="Identité du contact (hex 64) — annuaire du relais"
+            style="flex: 1"
+          />
+        </div>
+        <div class="relay-row">
+          <button on:click={publierAnnuaire}>Publier mon bundle (annuaire)</button>
+          <button on:click={ajouterAnnuaire}>Ajouter ce contact (annuaire)</button>
+        </div>
+        {#if annuaireStatus}
+          <p class="muted-note">{annuaireStatus}</p>
+        {/if}
         <p class="muted-note">
           Store-and-forward : le relais range vos enveloppes chiffrées et les
           remet au destinataire. Canal Noise XX avec pseudonyme éphémère ;

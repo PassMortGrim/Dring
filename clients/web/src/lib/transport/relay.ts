@@ -18,6 +18,11 @@ const RELAY_FETCH = 0x11;
 const RELAY_DELIVER = 0x12;
 const FRAME_NOISE = 0x20;
 
+// Annuaire public de bundles : dépôt (0x13) et lecture (0x14), réponse 0x15.
+const BUNDLE_PUT = 0x13;
+const BUNDLE_GET = 0x14;
+const BUNDLE_FRAME = 0x15;
+
 export type RelayStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 export function hexToBytes(hex: string): Uint8Array {
@@ -234,5 +239,36 @@ export class RelayClient {
       offset += len;
     }
     return envelopes;
+  }
+
+  /** Dépose notre bundle dans l'annuaire du relais (échange de contacts
+   * sans copier-coller) ; true si le relais l'accepte. */
+  async putBundle(identityHex: string, bundleJson: string): Promise<boolean> {
+    const identity = hexToBytes(identityHex);
+    if (identity.length !== 32) throw new Error('identité : 32 octets attendus');
+    const bundle = new TextEncoder().encode(bundleJson);
+    const msg = new Uint8Array(1 + 32 + 4 + bundle.length);
+    msg[0] = BUNDLE_PUT;
+    msg.set(identity, 1);
+    new DataView(msg.buffer).setUint32(33, bundle.length, false);
+    msg.set(bundle, 37);
+    const ack = await this.exchange(msg);
+    return ack.length === 1 && ack[0] === 1;
+  }
+
+  /** Récupère le bundle d'une identité depuis l'annuaire (JSON, ou
+   * chaîne vide si le relais n'en connaît pas). */
+  async getBundle(identityHex: string): Promise<string> {
+    const identity = hexToBytes(identityHex);
+    if (identity.length !== 32) throw new Error('identité : 32 octets attendus');
+    const msg = new Uint8Array(33);
+    msg[0] = BUNDLE_GET;
+    msg.set(identity, 1);
+    const resp = await this.exchange(msg);
+    if (resp.length < 5 || resp[0] !== BUNDLE_FRAME) throw new Error('réponse annuaire invalide');
+    const len = new DataView(resp.buffer, resp.byteOffset, resp.byteLength).getUint32(1, false);
+    if (len === 0) return '';
+    if (resp.length < 5 + len) throw new Error('réponse annuaire tronquée');
+    return new TextDecoder().decode(resp.subarray(5, 5 + len));
   }
 }
