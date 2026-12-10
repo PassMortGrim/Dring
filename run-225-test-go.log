@@ -1,0 +1,20 @@
+?   	github.com/PassMortGrim/Dring/backend/cmd/dring-matrix-bridge	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/cmd/server	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/auth	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/call	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/config	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/media	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/message	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/moderation	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/notification	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/purge	[no test files]
+ok  	github.com/PassMortGrim/Dring/backend/internal/bridge	0.185s
+ok  	github.com/PassMortGrim/Dring/backend/internal/bridge/matrix	0.010s
+ok  	github.com/PassMortGrim/Dring/backend/internal/noise	0.005s
+?   	github.com/PassMortGrim/Dring/backend/pkg/httputil	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/pkg/logger	[no test files]
+--- FAIL: TestBundleOverwriteEtLimites (0.00s)
+    bundles_test.go:67: entrées valides refusées
+FAIL
+FAIL	github.com/PassMortGrim/Dring/backend/internal/relay	0.030s
+FAIL
