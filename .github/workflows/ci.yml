@@ -56,22 +56,45 @@ jobs:
         run: |
           set -o pipefail
           go vet ./... 2>&1 | tee /tmp/vet-go.log
-      - name: Diagnostics (vet Go -> branche diag-go)
+      - name: Diagnostics (vet Go)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          API="https://api.github.com/repos/PassMortGrim/Dring"
           AUTH="Authorization: token $GH_TOKEN"
-          [ -s /tmp/vet-go.log ] || exit 0
-          B64=$(base64 -w0 /tmp/vet-go.log)
-          if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-go" > /dev/null; then
-            SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-            curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-go\",\"sha\":\"$SHA\"}" > /dev/null || true
-          fi
-          curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-vet-go.log" \
-            -d "{\"message\":\"ci: vet-go run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-go\"}" > /dev/null || true
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          for F in /tmp/vet-go.log; do
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG go $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG go: $L"; done
+            else
+              echo "::error::DIAG go: $N absent ou vide (echec avant l etape instrumentee)"
+            fi
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-go" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-go\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG go branche diag-go HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag go $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-go\"}")
+              echo "::error::DIAG go upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+              case "$UCODE" in
+                200|201) ;;
+                *)
+                  git config user.email "ci@dring.local"
+                  git config user.name "ci-diag"
+                  (git fetch origin "diag-go" && git checkout -B "diag-go" FETCH_HEAD) || git checkout -B "diag-go"
+                  cp "$F" "run-$GITHUB_RUN_NUMBER-$N"
+                  git add "run-$GITHUB_RUN_NUMBER-$N"
+                  git commit -m "diag go $GITHUB_RUN_NUMBER"
+                  git push -f "https://x-access-token:$GH_TOKEN@github.com/PassMortGrim/Dring.git" "diag-go" && echo "::error::DIAG go repli git pousse" || echo "::error::DIAG go repli git echoue"
+                  ;;
+              esac
+            fi
+          done
       - name: Test
         working-directory: backend
         env:
@@ -94,23 +117,44 @@ jobs:
               git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-go.log || echo "::warning::push diag impossible"
           fi
           exit $code
-      - name: Diagnostics (log test Go -> branche diag-go)
+      - name: Diagnostics (test Go)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          API="https://api.github.com/repos/PassMortGrim/Dring"
           AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
           for F in /tmp/test-go.log; do
-            [ -s "$F" ] || continue
-            B64=$(base64 -w0 "$F")
-            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-go" > /dev/null; then
-              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-go\",\"sha\":\"$SHA\"}" > /dev/null || true
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG go $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG go: $L"; done
+            else
+              echo "::error::DIAG go: $N absent ou vide (echec avant l etape instrumentee)"
             fi
-            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
-              -d "{\"message\":\"ci: test Go run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-go\"}" > /dev/null || true
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-go" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-go\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG go branche diag-go HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag go $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-go\"}")
+              echo "::error::DIAG go upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+              case "$UCODE" in
+                200|201) ;;
+                *)
+                  git config user.email "ci@dring.local"
+                  git config user.name "ci-diag"
+                  (git fetch origin "diag-go" && git checkout -B "diag-go" FETCH_HEAD) || git checkout -B "diag-go"
+                  cp "$F" "run-$GITHUB_RUN_NUMBER-$N"
+                  git add "run-$GITHUB_RUN_NUMBER-$N"
+                  git commit -m "diag go $GITHUB_RUN_NUMBER"
+                  git push -f "https://x-access-token:$GH_TOKEN@github.com/PassMortGrim/Dring.git" "diag-go" && echo "::error::DIAG go repli git pousse" || echo "::error::DIAG go repli git echoue"
+                  ;;
+              esac
+            fi
           done
       - name: Build
         working-directory: backend
@@ -264,23 +308,44 @@ jobs:
             tail -c 5000 /tmp/test-android.log | tr '\n\r\t' '   ' | fold -w 650 | head -9 | awk '{ printf "::error file=tail-android.txt,line=%d::%s\n", NR+9, $0 }'
           fi
           exit $code
-      - name: Diagnostics (log test Android -> branche diag-android)
+      - name: Diagnostics (test Android)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          API="https://api.github.com/repos/PassMortGrim/Dring"
           AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
           for F in /tmp/test-android.log; do
-            [ -s "$F" ] || continue
-            B64=$(base64 -w0 "$F")
-            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-android" > /dev/null; then
-              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-android\",\"sha\":\"$SHA\"}" > /dev/null || true
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG android $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG android: $L"; done
+            else
+              echo "::error::DIAG android: $N absent ou vide (echec avant l etape instrumentee)"
             fi
-            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
-              -d "{\"message\":\"ci: test Android run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-android\"}" > /dev/null || true
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-android" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-android\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG android branche diag-android HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag android $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-android\"}")
+              echo "::error::DIAG android upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+              case "$UCODE" in
+                200|201) ;;
+                *)
+                  git config user.email "ci@dring.local"
+                  git config user.name "ci-diag"
+                  (git fetch origin "diag-android" && git checkout -B "diag-android" FETCH_HEAD) || git checkout -B "diag-android"
+                  cp "$F" "run-$GITHUB_RUN_NUMBER-$N"
+                  git add "run-$GITHUB_RUN_NUMBER-$N"
+                  git commit -m "diag android $GITHUB_RUN_NUMBER"
+                  git push -f "https://x-access-token:$GH_TOKEN@github.com/PassMortGrim/Dring.git" "diag-android" && echo "::error::DIAG android repli git pousse" || echo "::error::DIAG android repli git echoue"
+                  ;;
+              esac
+            fi
           done
 
       - name: Génération des bindings Kotlin (UniFFI)
@@ -304,23 +369,44 @@ jobs:
           fi
           find /tmp/dring-uni -name '*.kt' -print
           test -n "$(find /tmp/dring-uni -name '*.kt' -print -quit)" || { echo "::error::aucun fichier Kotlin généré"; exit 1; }
-      - name: Diagnostics (log binding Android -> branche diag-android)
+      - name: Diagnostics (binding Android)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          API="https://api.github.com/repos/PassMortGrim/Dring"
           AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
           for F in /tmp/build-android.log /tmp/uniffi-gen.log; do
-            [ -s "$F" ] || continue
-            B64=$(base64 -w0 "$F")
-            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-android" > /dev/null; then
-              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-android\",\"sha\":\"$SHA\"}" > /dev/null || true
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG android $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG android: $L"; done
+            else
+              echo "::error::DIAG android: $N absent ou vide (echec avant l etape instrumentee)"
             fi
-            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
-              -d "{\"message\":\"ci: binding Android run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-android\"}" > /dev/null || true
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-android" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-android\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG android branche diag-android HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag android $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-android\"}")
+              echo "::error::DIAG android upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+              case "$UCODE" in
+                200|201) ;;
+                *)
+                  git config user.email "ci@dring.local"
+                  git config user.name "ci-diag"
+                  (git fetch origin "diag-android" && git checkout -B "diag-android" FETCH_HEAD) || git checkout -B "diag-android"
+                  cp "$F" "run-$GITHUB_RUN_NUMBER-$N"
+                  git add "run-$GITHUB_RUN_NUMBER-$N"
+                  git commit -m "diag android $GITHUB_RUN_NUMBER"
+                  git push -f "https://x-access-token:$GH_TOKEN@github.com/PassMortGrim/Dring.git" "diag-android" && echo "::error::DIAG android repli git pousse" || echo "::error::DIAG android repli git echoue"
+                  ;;
+              esac
+            fi
           done
 
 
@@ -340,22 +426,45 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cd core
           cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib --features p2p,relay 2>&1 | tee /tmp/ndk-apk.log
-      - name: Diagnostics (cargo-ndk -> branche diag-apk)
+      - name: Diagnostics (cargo-ndk)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          API="https://api.github.com/repos/PassMortGrim/Dring"
           AUTH="Authorization: token $GH_TOKEN"
-          [ -s /tmp/ndk-apk.log ] || exit 0
-          B64=$(base64 -w0 /tmp/ndk-apk.log)
-          if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-apk" > /dev/null; then
-            SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-            curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-apk\",\"sha\":\"$SHA\"}" > /dev/null || true
-          fi
-          curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-ndk-apk.log" \
-            -d "{\"message\":\"ci: ndk-apk run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-apk\"}" > /dev/null || true
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          for F in /tmp/ndk-apk.log; do
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG apk $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG apk: $L"; done
+            else
+              echo "::error::DIAG apk: $N absent ou vide (echec avant l etape instrumentee)"
+            fi
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-apk" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-apk\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG apk branche diag-apk HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag apk $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-apk\"}")
+              echo "::error::DIAG apk upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+              case "$UCODE" in
+                200|201) ;;
+                *)
+                  git config user.email "ci@dring.local"
+                  git config user.name "ci-diag"
+                  (git fetch origin "diag-apk" && git checkout -B "diag-apk" FETCH_HEAD) || git checkout -B "diag-apk"
+                  cp "$F" "run-$GITHUB_RUN_NUMBER-$N"
+                  git add "run-$GITHUB_RUN_NUMBER-$N"
+                  git commit -m "diag apk $GITHUB_RUN_NUMBER"
+                  git push -f "https://x-access-token:$GH_TOKEN@github.com/PassMortGrim/Dring.git" "diag-apk" && echo "::error::DIAG apk repli git pousse" || echo "::error::DIAG apk repli git echoue"
+                  ;;
+              esac
+            fi
+          done
       - name: Générer les bindings Kotlin (UniFFI)
         run: |
           set -o pipefail
@@ -404,23 +513,44 @@ jobs:
             git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-gradle-apk || echo "::warning::push diag impossible"
           fi
           exit $code
-      - name: Diagnostics (log gradle APK -> branche diag-apk)
+      - name: Diagnostics (gradle APK)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          API="https://api.github.com/repos/PassMortGrim/Dring"
           AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
           for F in /tmp/gradle-apk.log; do
-            [ -s "$F" ] || continue
-            B64=$(base64 -w0 "$F")
-            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-apk" > /dev/null; then
-              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-apk\",\"sha\":\"$SHA\"}" > /dev/null || true
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG apk $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG apk: $L"; done
+            else
+              echo "::error::DIAG apk: $N absent ou vide (echec avant l etape instrumentee)"
             fi
-            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
-              -d "{\"message\":\"ci: gradle APK run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-apk\"}" > /dev/null || true
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-apk" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-apk\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG apk branche diag-apk HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag apk $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-apk\"}")
+              echo "::error::DIAG apk upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+              case "$UCODE" in
+                200|201) ;;
+                *)
+                  git config user.email "ci@dring.local"
+                  git config user.name "ci-diag"
+                  (git fetch origin "diag-apk" && git checkout -B "diag-apk" FETCH_HEAD) || git checkout -B "diag-apk"
+                  cp "$F" "run-$GITHUB_RUN_NUMBER-$N"
+                  git add "run-$GITHUB_RUN_NUMBER-$N"
+                  git commit -m "diag apk $GITHUB_RUN_NUMBER"
+                  git push -f "https://x-access-token:$GH_TOKEN@github.com/PassMortGrim/Dring.git" "diag-apk" && echo "::error::DIAG apk repli git pousse" || echo "::error::DIAG apk repli git echoue"
+                  ;;
+              esac
+            fi
           done
 
       - name: Publier l'APK en artefact
@@ -490,22 +620,45 @@ jobs:
         run: |
           set -o pipefail
           npm run build 2>&1 | tee /tmp/build-web.log
-      - name: Diagnostics (build web -> branche diag-web)
+      - name: Diagnostics (build web)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          API="https://api.github.com/repos/PassMortGrim/Dring"
           AUTH="Authorization: token $GH_TOKEN"
-          [ -s /tmp/build-web.log ] || exit 0
-          B64=$(base64 -w0 /tmp/build-web.log)
-          if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-web" > /dev/null; then
-            SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
-            curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-web\",\"sha\":\"$SHA\"}" > /dev/null || true
-          fi
-          curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-build-web.log" \
-            -d "{\"message\":\"ci: build web run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-web\"}" > /dev/null || true
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          for F in /tmp/build-web.log; do
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG web $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG web: $L"; done
+            else
+              echo "::error::DIAG web: $N absent ou vide (echec avant l etape instrumentee)"
+            fi
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-web" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-web\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG web branche diag-web HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag web $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-web\"}")
+              echo "::error::DIAG web upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+              case "$UCODE" in
+                200|201) ;;
+                *)
+                  git config user.email "ci@dring.local"
+                  git config user.name "ci-diag"
+                  (git fetch origin "diag-web" && git checkout -B "diag-web" FETCH_HEAD) || git checkout -B "diag-web"
+                  cp "$F" "run-$GITHUB_RUN_NUMBER-$N"
+                  git add "run-$GITHUB_RUN_NUMBER-$N"
+                  git commit -m "diag web $GITHUB_RUN_NUMBER"
+                  git push -f "https://x-access-token:$GH_TOKEN@github.com/PassMortGrim/Dring.git" "diag-web" && echo "::error::DIAG web repli git pousse" || echo "::error::DIAG web repli git echoue"
+                  ;;
+              esac
+            fi
+          done
 
   docs:
     name: Cohérence docs
