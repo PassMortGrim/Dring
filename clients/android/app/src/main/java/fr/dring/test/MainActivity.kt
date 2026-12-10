@@ -227,6 +227,33 @@ class MainActivity : Activity() {
                     log("[Relais] " + ev.count + " enveloppe(s) relevée(s)")
                     afficherRecus("[Relais]")
                 }
+                is RelayEvent.BundlePublished ->
+                    log("[Relais] Bundle publié dans l'annuaire (ajout par identité possible).")
+                is RelayEvent.BundleRefused ->
+                    log("[Relais] Dépôt du bundle refusé par le relais.")
+                is RelayEvent.BundleFetched -> {
+                    if (ev.bundle.isEmpty()) {
+                        log("[Relais] Aucun bundle pour " + raccourci(ev.identity))
+                    } else {
+                        try {
+                            val e = engine
+                            if (e == null) {
+                                log("[Relais] Moteur absent")
+                            } else {
+                                val id = JSONObject(ev.bundle).getString("identity").lowercase()
+                                if (id != ev.identity.lowercase()) {
+                                    log("[Relais] Bundle reçu ne correspondant pas à l'identité demandée (annuaire falsifié ?)")
+                                } else {
+                                    e.addContactJson(ev.bundle)
+                                    if (dest == null) dest = id
+                                    log("[Relais] Contact ajouté depuis l'annuaire : " + raccourci(id))
+                                }
+                            }
+                        } catch (err: Throwable) {
+                            log("[Relais] Bundle de l'annuaire illisible : " + (err.message ?: err.javaClass.simpleName))
+                        }
+                    }
+                }
             }
         }
     }
@@ -274,6 +301,24 @@ class MainActivity : Activity() {
         e.send(d, texte, maintenant())
         r.pump()
         log("Envoyé via le relais : " + texte)
+    }
+
+    private fun publierBundleAnnuaire() {
+        val e = engine
+        if (e == null) { log("Crée d'abord un moteur"); return }
+        val r = relais
+        if (r == null) { log("Connecte d'abord le relais"); return }
+        r.publierBundle(e.bundleJson())
+        log("Publication du bundle demandée à l'annuaire du relais.")
+    }
+
+    private fun chercherBundleAnnuaire(identite: String) {
+        val r = relais
+        if (r == null) { log("Connecte d'abord le relais"); return }
+        val propre = identite.trim().lowercase()
+        if (propre.length != 64) { log("Identité : 64 caractères hex attendus"); return }
+        r.chercherBundle(propre)
+        log("Recherche du bundle demandée pour " + raccourci(propre))
     }
 
     private fun buildUi() {
@@ -368,6 +413,14 @@ class MainActivity : Activity() {
             demarrerRelais(champUrl.text.toString(), champPin.text.toString())
         })
         colonne.addView(bouton("Déconnecter le relais") { arreterRelais() })
+        val champIdentite = champ("Identité du contact (hex 64) — annuaire du relais")
+        colonne.addView(champIdentite)
+        colonne.addView(bouton("Publier mon bundle dans l'annuaire") {
+            publierBundleAnnuaire()
+        })
+        colonne.addView(bouton("Recevoir le bundle de ce contact (annuaire)") {
+            chercherBundleAnnuaire(champIdentite.text.toString())
+        })
         colonne.addView(bouton("Envoyer via le relais (destinataire = contact)") {
             envoyerRelais(champMessage.text.toString())
         })

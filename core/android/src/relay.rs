@@ -29,7 +29,7 @@ use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::{unhex32, DringEngine, DringError};
+use crate::{hex, unhex32, DringEngine, DringError};
 
 type Result<T> = std::result::Result<T, DringError>;
 
@@ -39,6 +39,10 @@ const FRAME_NOISE: u8 = 0x20;
 const RELAY_PUT: u8 = 0x10;
 /// Relevé de la boîte aux lettres.
 const RELAY_FETCH: u8 = 0x11;
+/// Annuaire de bundles : dépôt (0x13) et lecture (0x14), réponse 0x15.
+const FrameBundlePut: u8 = 0x13;
+const FrameBundleGet: u8 = 0x14;
+const FrameBundle: u8 = 0x15;
 /// Réponse du relais : enveloppes livrées.
 const RELAY_DELIVER: u8 = 0x12;
 
@@ -59,12 +63,24 @@ pub enum RelayEvent {
     Delivered { count: u32 },
     /// Bilan d'un tour de pompe : enveloppes acceptées / refusées.
     Pumped { sent: u32, failed: u32 },
+    /// Notre bundle a été déposé dans l'annuaire du relais.
+    BundlePublished,
+    /// Dépôt refusé (annuaire plein, taille excessive).
+    BundleRefused,
+    /// Réponse de l'annuaire pour une identité : bundle JSON (vide si
+    /// l'identité est inconnue). Le client vérifie la correspondance
+    /// de l'identité et les signatures avant d'ajouter le contact.
+    BundleFetched { identity: String, bundle: String },
 }
 
 /// Commandes Kotlin -> boucle relais.
 enum Cmd {
     Pump,
     Shutdown,
+    /// Dépose le bundle JSON du moteur dans l'annuaire du relais.
+    PublierBundle(Vec<u8>),
+    /// Demande le bundle d'une identité à l'annuaire.
+    ChercherBundle([u8; 32]),
 }
 
 fn maintenant() -> u64 {
@@ -134,6 +150,41 @@ fn parser_deliver(resp: &[u8]) -> Result<Vec<Vec<u8>>> {
         offset += len;
     }
     Ok(out)
+}
+
+/// BUNDLE_PUT : [0x13][identité 32][longueur u32 BE][bundle JSON].
+fn msg_bundle_put(identity: &[u8; 32], bundle: &[u8]) -> Vec<u8> {
+    let mut msg = Vec::with_capacity(37 + bundle.len());
+    msg.push(FrameBundlePut);
+    msg.extend_from_slice(identity);
+    msg.extend_from_slice(&(bundle.len() as u32).to_be_bytes());
+    msg.extend_from_slice(bundle);
+    msg
+}
+
+/// BUNDLE_GET : [0x14][identité 32].
+fn msg_bundle_get(identity: &[u8; 32]) -> Vec<u8> {
+    let mut msg = Vec::with_capacity(33);
+    msg.push(FrameBundleGet);
+    msg.extend_from_slice(identity);
+    msg
+}
+
+/// BUNDLE : [0x15][longueur u32 BE][bundle JSON] (longueur 0 = inconnu).
+fn parser_bundle(resp: &[u8]) -> Result<Option<String>> {
+    if resp.len() < 5 || resp[0] != FrameBundle {
+        return Err(DringError::Invalid("réponse annuaire invalide".into()));
+    }
+    let len = u32::from_be_bytes([resp[1], resp[2], resp[3], resp[4]]) as usize;
+    if len == 0 {
+        return Ok(None);
+    }
+    if resp.len() < 5 + len {
+        return Err(DringError::Invalid("réponse annuaire tronquée".into()));
+    }
+    String::from_utf8(resp[5..5 + len].to_vec())
+        .map(Some)
+        .map_err(|_| DringError::Invalid("bundle de l'annuaire non UTF-8".into()))
 }
 
 type WsStream = tokio_tungstenite::WebSocketStream<
@@ -337,6 +388,22 @@ async fn relay_loop(
                             break;
                         }
                     }
+                    Some(Cmd::PublierBundle(bundle)) => {
+                        if let Err(e) =
+                            publier_bundle(&engine, &mut ws, &mut session, &bundle, &events).await
+                        {
+                            push(&events, vec![RelayEvent::Disconnected { detail: e.to_string() }]);
+                            break;
+                        }
+                    }
+                    Some(Cmd::ChercherBundle(identity)) => {
+                        if let Err(e) =
+                            chercher_bundle(&mut ws, &mut session, &identity, &events).await
+                        {
+                            push(&events, vec![RelayEvent::Disconnected { detail: e.to_string() }]);
+                            break;
+                        }
+                    }
                     // Canal fermé ou arrêt demandé : le drop du socket
                     // ferme la connexion.
                     None | Some(Cmd::Shutdown) => return,
@@ -347,6 +414,42 @@ async fn relay_loop(
             return;
         }
     }
+}
+
+/// Dépose le bundle JSON du moteur sous notre identité dans
+/// l'annuaire du relais ; le bilan remonte en événement.
+async fn publier_bundle(
+    engine: &DringEngine,
+    ws: &mut WsStream,
+    session: &mut NoiseSession,
+    bundle: &[u8],
+    events: &Arc<Mutex<VecDeque<RelayEvent>>>,
+) -> Result<()> {
+    let identity = unhex32(&engine.identity())?;
+    let ack = echanger(ws, session, msg_bundle_put(&identity, bundle)).await?;
+    if ack.len() == 1 && ack[0] == 1 {
+        push(events, vec![RelayEvent::BundlePublished]);
+    } else {
+        push(events, vec![RelayEvent::BundleRefused]);
+    }
+    Ok(())
+}
+
+/// Demande le bundle d'une identité à l'annuaire ; le résultat
+/// (JSON, éventuellement vide) remonte en événement BundleFetched.
+async fn chercher_bundle(
+    ws: &mut WsStream,
+    session: &mut NoiseSession,
+    identity: &[u8; 32],
+    events: &Arc<Mutex<VecDeque<RelayEvent>>>,
+) -> Result<()> {
+    let reponse = echanger(ws, session, msg_bundle_get(identity)).await?;
+    let bundle = parser_bundle(&reponse)?;
+    push(events, vec![RelayEvent::BundleFetched {
+        identity: hex(identity),
+        bundle: bundle.unwrap_or_default(),
+    }]);
+    Ok(())
 }
 
 /// Gestion du canal relais (WebSocket + Noise XX) côté application.
@@ -412,6 +515,26 @@ impl DringRelay {
         }
     }
 
+    /// Dépose notre bundle JSON dans l'annuaire du relais (les contacts
+    /// pourront nous ajouter par identité). Le bilan remonte en
+    /// événement (BundlePublished / BundleRefused).
+    pub fn publier_bundle(&self, bundle: String) {
+        if let Some(handle) = self.inner.lock().expect("relais corrompu").as_ref() {
+            let _ = handle.cmd_tx.send(Cmd::PublierBundle(bundle.into_bytes()));
+        }
+    }
+
+    /// Demande le bundle d'une identité (hex 64) à l'annuaire du
+    /// relais ; le résultat remonte en événement BundleFetched (bundle
+    /// vide si l'identité est inconnue).
+    pub fn chercher_bundle(&self, identity: String) -> Result<()> {
+        let identity = unhex32(&identity)?;
+        if let Some(handle) = self.inner.lock().expect("relais corrompu").as_ref() {
+            let _ = handle.cmd_tx.send(Cmd::ChercherBundle(identity));
+        }
+        Ok(())
+    }
+
     /// Événements en attente (drain : chaque événement n'est renvoyé
     /// qu'une fois).
     pub fn events(&self) -> Vec<RelayEvent> {
@@ -466,5 +589,33 @@ mod tests {
         // Trame tronquée : refus propre, pas de panique.
         assert!(parser_deliver(&frame[..frame.len() - 5]).is_err());
         assert!(parser_deliver(&[0x99, 0, 0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn annuaire_messages_et_reponse() {
+        let identity = [9u8; 32];
+        // PUT : [0x13][identité][longueur][bundle].
+        let put = msg_bundle_put(&identity, b"{\"identity\":\"09\"}");
+        assert_eq!(put[0], FrameBundlePut);
+        assert_eq!(&put[1..33], &identity[..]);
+        let len = u32::from_be_bytes([put[33], put[34], put[35], put[36]]);
+        assert_eq!(len as usize, put.len() - 37);
+        // GET : [0x14][identité].
+        let get = msg_bundle_get(&identity);
+        assert_eq!(get.len(), 33);
+        assert_eq!(get[0], FrameBundleGet);
+        // Réponse : bundle JSON lu ; longueur 0 = identité inconnue.
+        let resp = [FrameBundle, 0, 0, 0, 0];
+        assert_eq!(parser_bundle(&resp).expect("réponse valide"), None);
+        let body = b"{\"identity\":\"09\"}".to_vec();
+        let mut frame = vec![FrameBundle];
+        frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&body);
+        assert_eq!(
+            parser_bundle(&frame).expect("réponse valide"),
+            Some(String::from_utf8(body).unwrap())
+        );
+        // Tronquée : refus propre.
+        assert!(parser_bundle(&frame[..frame.len() - 3]).is_err());
     }
 }
