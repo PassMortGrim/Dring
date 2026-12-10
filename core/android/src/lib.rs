@@ -17,6 +17,9 @@
 #[cfg(feature = "p2p")]
 pub mod p2p;
 
+#[cfg(feature = "relay")]
+pub mod relay;
+
 use std::sync::Mutex;
 
 use dring_core::crypto::prekeys;
