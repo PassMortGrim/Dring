@@ -19,6 +19,8 @@ import android.os.Looper
 import uniffi.dring_android.DringEngine
 import uniffi.dring_android.DringP2p
 import uniffi.dring_android.P2pEvent
+import uniffi.dring_android.DringRelay
+import uniffi.dring_android.RelayEvent
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
@@ -42,6 +44,7 @@ class MainActivity : Activity() {
     private var engine: DringEngine? = null
     private var dest: String? = null
     private var p2p: DringP2p? = null
+    private var relais: DringRelay? = null
     private var drainActif = false
     private val handler = Handler(Looper.getMainLooper())
 
@@ -174,6 +177,7 @@ class MainActivity : Activity() {
     private fun boucleDrain() {
         if (!drainActif) return
         try { drainerEvenements() } catch (_: Throwable) { }
+        try { drainerRelais() } catch (_: Throwable) { }
         handler.postDelayed({ boucleDrain() }, 500)
     }
 
@@ -206,6 +210,70 @@ class MainActivity : Activity() {
         if (texte.isBlank()) { return }
         p.publish(d, texte)
         log("Envoyé via P2P : " + texte)
+    }
+
+    private fun drainerRelais() {
+        val r = relais ?: return
+        for (ev in r.events()) {
+            when (ev) {
+                is RelayEvent.Connected ->
+                    log("[Relais] Connecté (canal chiffré Noise XX)")
+                is RelayEvent.Disconnected ->
+                    log("[Relais] Déconnecté : " + ev.detail)
+                is RelayEvent.Pumped ->
+                    if (ev.sent > 0u || ev.failed > 0u)
+                        log("[Relais] Poussées : " + ev.sent + ", refusées : " + ev.failed)
+                is RelayEvent.Delivered -> {
+                    log("[Relais] " + ev.count + " enveloppe(s) relevée(s)")
+                    afficherRecus("[Relais]")
+                }
+            }
+        }
+    }
+
+    private fun afficherRecus(prefixe: String) {
+        val e = engine ?: return
+        val msgs = e.pendingMessages(maintenant())
+        for (m in msgs) {
+            log(prefixe + " Reçu de " + raccourci(m.sender) + " : " + m.text)
+            e.acknowledge(m.id)
+        }
+    }
+
+    private fun demarrerRelais(url: String, pin: String) {
+        val e = engine
+        if (e == null) { log("Crée d'abord un moteur"); return }
+        if (relais != null) { log("Relais déjà démarré"); return }
+        val propre = url.trim()
+        if (propre.isEmpty()) { log("Renseigne d'abord l'URL du relais"); return }
+        val objet = DringRelay()
+        objet.start(e, propre, if (pin.isBlank()) null else pin.trim())
+        relais = objet
+        drainActif = true
+        boucleDrain()
+        log("Relais demandé : " + propre)
+        log("Le canal est chiffré (Noise XX, pseudonyme éphémère) ; les enveloppes restent chiffrées de bout en bout.")
+    }
+
+    private fun arreterRelais() {
+        relais?.stop()
+        relais = null
+        log("Relais arrêté")
+    }
+
+    private fun envoyerRelais(texte: String) {
+        val e = engine
+        if (e == null) { log("Crée d'abord un moteur"); return }
+        val r = relais
+        if (r == null) { log("Connecte d'abord le relais"); return }
+        val d = dest
+        if (d == null) { log("Ajoute d'abord le bundle du pair"); return }
+        if (texte.isBlank()) { return }
+        // Le send met l'enveloppe en file (outbox avec backoff) ; le
+        // relais la pousse au prochain tour de pompe.
+        e.send(d, texte, maintenant())
+        r.pump()
+        log("Envoyé via le relais : " + texte)
     }
 
     private fun buildUi() {
@@ -282,6 +350,26 @@ class MainActivity : Activity() {
         colonne.addView(bouton("Arrêter P2P") { arreterP2p() })
         colonne.addView(bouton("Envoyer via P2P (destinataire = contact)") {
             envoyerP2p(champMessage.text.toString())
+        })
+
+        // Transport relais (Internet) : WebSocket + Noise XX, enveloppes
+        // opaques store-and-forward, boîte aux lettres relevée
+        // automatiquement. Débloque smartphone <-> PC (client web).
+        val titreRelais = TextView(this)
+        titreRelais.text = "Transport relais (Internet, WebSocket + Noise)"
+        titreRelais.textSize = 15f
+        titreRelais.setPadding(0, 24, 0, 8)
+        colonne.addView(titreRelais)
+        val champUrl = champ("URL du relais (wss://relais.exemple/ws/relay)")
+        val champPin = champ("Clé du relais épinglée (hex 64, optionnel)")
+        colonne.addView(champUrl)
+        colonne.addView(champPin)
+        colonne.addView(bouton("Connecter le relais") {
+            demarrerRelais(champUrl.text.toString(), champPin.text.toString())
+        })
+        colonne.addView(bouton("Déconnecter le relais") { arreterRelais() })
+        colonne.addView(bouton("Envoyer via le relais (destinataire = contact)") {
+            envoyerRelais(champMessage.text.toString())
         })
         colonne.addView(logView)
 
