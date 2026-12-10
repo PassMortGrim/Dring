@@ -1079,6 +1079,11 @@ impl DringEngine {
         let known = self.contacts.get(contact).ok_or(EngineError::UnknownContact)?;
         Ok(safety::safety_number(&self.identity(), &known.identity))
     }
+
+    /// Indique si une session chiffrée est établie avec ce pair.
+    pub fn has_session(&self, peer: &[u8; 32]) -> bool {
+        self.sessions.contains_key(peer)
+    }
 }
 
 #[cfg(test)]
@@ -1091,6 +1096,24 @@ mod tests {
         alice.add_contact(bob.bundle()).expect("valid bundle");
         bob.add_contact(alice.bundle()).expect("valid bundle");
         (alice, bob)
+    }
+
+    #[test]
+    fn safety_number_et_presence_de_session() {
+        let (mut alice, mut bob) = linked_pair();
+        // 6 groupes de 5 chiffres, identique des deux côtés (ordre canonique).
+        let n = alice.safety_number(bob.identity()).expect("contact connu");
+        let m = bob.safety_number(alice.identity()).expect("contact connu");
+        assert_eq!(n, m);
+        assert_eq!(n.split(' ').count(), 6);
+        assert!(n.chars().all(|c| c.is_ascii_digit() || c == ' '));
+        // Aucune session tant qu'aucun message n'a circulé ; le premier
+        // envoi (SessionRequest) établit la session localement.
+        assert!(!alice.has_session(bob.identity()));
+        let envelope = alice.send(bob.identity(), b"bonjour", 1000).expect("envoi");
+        assert!(alice.has_session(bob.identity()));
+        bob.receive(&envelope, 1000).expect("reception");
+        assert!(bob.has_session(alice.identity()));
     }
 
     #[test]

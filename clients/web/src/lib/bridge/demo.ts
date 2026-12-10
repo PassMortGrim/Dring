@@ -93,6 +93,28 @@ export function createDemoBridge(): DringBridge {
 
     markFailed() {},
 
+    hasSession(handle, peer) {
+      // Démo : le contact simulé répond, la session est toujours là.
+      void handle;
+      void peer;
+      return true;
+    },
+
+    safetyNumber(handle, peer) {
+      // Démo : empreinte factice mais au format réel (6 groupes de 5 chiffres),
+      // déterministe pour un même pair.
+      const state = engines.get(handle.id);
+      let h = 7;
+      const seed = (state?.identity ?? '') + peer;
+      for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 2147483647;
+      const groups: string[] = [];
+      for (let g = 0; g < 6; g++) {
+        h = (h * 48271) % 2147483647;
+        groups.push(String(h % 100000).padStart(5, '0'));
+      }
+      return groups.join(' ');
+    },
+
     engineSecrets() {
       return null; // démo : pas de clés à persister
     }

@@ -170,6 +170,14 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
       return JSON.parse(wasm.engine_mls_groups(handle.id)) as MlsGroupInfo[];
     },
 
+    hasSession(handle, peer): boolean {
+      return wasm.engine_has_session(handle.id, peer) as boolean;
+    },
+
+    safetyNumber(handle, peer): string {
+      return wasm.engine_safety_number(handle.id, peer) as string;
+    },
+
     engineSecrets(handle) {
       return {
         identitySecret: wasm.engine_identity_secret(handle.id),

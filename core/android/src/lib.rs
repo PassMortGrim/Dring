@@ -309,6 +309,22 @@ impl DringEngine {
         Ok(hex(&env.to_bytes()))
     }
 
+    /// Indique si une session chiffrée est établie avec ce contact.
+    pub fn has_session(&self, peer: String) -> Result<bool> {
+        let peer = unhex32(&peer)?;
+        Ok(self.lock().has_session(&peer))
+    }
+
+    /// Safety number du contact (6 groupes de 5 chiffres) : empreinte
+    /// des deux identités, à comparer hors bande pour détecter une
+    /// substitution de clé (MITM).
+    pub fn safety_number(&self, peer: String) -> Result<String> {
+        let peer = unhex32(&peer)?;
+        self.lock()
+            .safety_number(&peer)
+            .map_err(|err| DringError::Engine(err.to_string()))
+    }
+
     /// Chiffre un message de groupe pour chaque membre (fan-out
     /// pairwise) ; les enveloppes partent via transmissions_due.
     pub fn send_group(&self, group_id: String, text: String, now: u64) -> Result<()> {
@@ -592,6 +608,20 @@ mod tests {
         alice.add_contact_json(bob.bundle_json()).unwrap();
         bob.add_contact_json(alice.bundle_json()).unwrap();
         (alice, bob)
+    }
+
+    #[test]
+    fn safety_number_and_session() {
+        let (alice, bob) = engine_pair();
+        let id = bob.identity();
+        // 6 groupes de 5 chiffres, chiffres ASCII et espaces uniquement.
+        let n = alice.safety_number(id.clone()).unwrap();
+        assert_eq!(n.split(' ').count(), 6);
+        assert!(n.chars().all(|c| c.is_ascii_digit() || c == ' '));
+        // Pas de session avant le premier message.
+        assert!(!alice.has_session(id.clone()).unwrap());
+        alice.send(bob.identity(), "bonjour".into(), 1000).unwrap();
+        assert!(alice.has_session(id).unwrap());
     }
 
     #[test]

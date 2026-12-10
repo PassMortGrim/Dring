@@ -163,6 +163,10 @@ export interface DringBridge {
   mlsSend?(handle: EngineHandle, groupId: string, text: string): string[];
   /** Groupes MLS connus : [{ groupId, epoch }]. */
   mlsGroups?(handle: EngineHandle): MlsGroupInfo[];
+  /** Indique si une session chiffrée est établie avec ce contact. */
+  hasSession?(handle: EngineHandle, peer: string): boolean;
+  /** Safety number du contact (6 groupes de 5 chiffres, comparaison hors bande). */
+  safetyNumber?(handle: EngineHandle, peer: string): string;
   /** Secrets de clés à persister (IndexedDB) ; null en mode démo. */
   engineSecrets?(handle: EngineHandle): EngineSecrets | null;
   /** Restaure un moteur depuis des clés persistées ; null si indisponible. */

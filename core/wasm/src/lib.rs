@@ -562,6 +562,25 @@ pub fn engine_send_frame(handle: u32, peer: String, frame_hex: String, now: Opti
     })
 }
 
+/// Indique si une session chiffrée est établie avec ce contact.
+#[wasm_bindgen]
+pub fn engine_has_session(handle: u32, peer: String) -> Result<bool, JsError> {
+    let peer = unhex32(&peer)?;
+    with_engine(handle, |e| Ok(e.has_session(&peer)))
+}
+
+/// Safety number du contact (6 groupes de 5 chiffres) : empreinte des
+/// deux identités, à comparer hors bande pour détecter une substitution
+/// de clé (MITM).
+#[wasm_bindgen]
+pub fn engine_safety_number(handle: u32, peer: String) -> Result<String, JsError> {
+    let peer = unhex32(&peer)?;
+    with_engine(handle, |e| {
+        e.safety_number(&peer)
+            .map_err(|err| JsError::new(&err.to_string()))
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Fichiers et notes vocales : chunks E2EE pairwise (cf. engine/files.rs).
 // ---------------------------------------------------------------------------
