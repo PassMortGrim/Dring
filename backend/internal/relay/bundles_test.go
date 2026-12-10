@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"encoding/binary"
+	"testing"
 )
 
 func frameBundlePut(identity [IdentityLen]byte, bundle []byte) []byte {
