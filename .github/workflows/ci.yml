@@ -53,7 +53,25 @@ jobs:
           fi
       - name: Vet
         working-directory: backend
-        run: go vet ./...
+        run: |
+          set -o pipefail
+          go vet ./... 2>&1 | tee /tmp/vet-go.log
+      - name: Diagnostics (vet Go -> branche diag-go)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          AUTH="Authorization: token $GH_TOKEN"
+          [ -s /tmp/vet-go.log ] || exit 0
+          B64=$(base64 -w0 /tmp/vet-go.log)
+          if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-go" > /dev/null; then
+            SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+            curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-go\",\"sha\":\"$SHA\"}" > /dev/null || true
+          fi
+          curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-vet-go.log" \
+            -d "{\"message\":\"ci: vet-go run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-go\"}" > /dev/null || true
       - name: Test
         working-directory: backend
         env:
@@ -76,6 +94,24 @@ jobs:
               git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-go.log || echo "::warning::push diag impossible"
           fi
           exit $code
+      - name: Diagnostics (log test Go -> branche diag-go)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          AUTH="Authorization: token $GH_TOKEN"
+          for F in /tmp/test-go.log; do
+            [ -s "$F" ] || continue
+            B64=$(base64 -w0 "$F")
+            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-go" > /dev/null; then
+              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-go\",\"sha\":\"$SHA\"}" > /dev/null || true
+            fi
+            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
+              -d "{\"message\":\"ci: test Go run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-go\"}" > /dev/null || true
+          done
       - name: Build
         working-directory: backend
         run: go build ./...
@@ -228,6 +264,25 @@ jobs:
             tail -c 5000 /tmp/test-android.log | tr '\n\r\t' '   ' | fold -w 650 | head -9 | awk '{ printf "::error file=tail-android.txt,line=%d::%s\n", NR+9, $0 }'
           fi
           exit $code
+      - name: Diagnostics (log test Android -> branche diag-android)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          AUTH="Authorization: token $GH_TOKEN"
+          for F in /tmp/test-android.log; do
+            [ -s "$F" ] || continue
+            B64=$(base64 -w0 "$F")
+            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-android" > /dev/null; then
+              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-android\",\"sha\":\"$SHA\"}" > /dev/null || true
+            fi
+            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
+              -d "{\"message\":\"ci: test Android run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-android\"}" > /dev/null || true
+          done
+
       - name: Génération des bindings Kotlin (UniFFI)
         run: |
           set -o pipefail
@@ -249,6 +304,25 @@ jobs:
           fi
           find /tmp/dring-uni -name '*.kt' -print
           test -n "$(find /tmp/dring-uni -name '*.kt' -print -quit)" || { echo "::error::aucun fichier Kotlin généré"; exit 1; }
+      - name: Diagnostics (log binding Android -> branche diag-android)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          AUTH="Authorization: token $GH_TOKEN"
+          for F in /tmp/build-android.log /tmp/uniffi-gen.log; do
+            [ -s "$F" ] || continue
+            B64=$(base64 -w0 "$F")
+            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-android" > /dev/null; then
+              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-android\",\"sha\":\"$SHA\"}" > /dev/null || true
+            fi
+            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
+              -d "{\"message\":\"ci: binding Android run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-android\"}" > /dev/null || true
+          done
+
 
   android-apk:
     name: Client Android (APK)
@@ -262,9 +336,26 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Compiler libdring_android.so (arm64-v8a)
         run: |
+          set -o pipefail
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cd core
-          cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib --features p2p,relay
+          cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib --features p2p,relay 2>&1 | tee /tmp/ndk-apk.log
+      - name: Diagnostics (cargo-ndk -> branche diag-apk)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          AUTH="Authorization: token $GH_TOKEN"
+          [ -s /tmp/ndk-apk.log ] || exit 0
+          B64=$(base64 -w0 /tmp/ndk-apk.log)
+          if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-apk" > /dev/null; then
+            SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+            curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-apk\",\"sha\":\"$SHA\"}" > /dev/null || true
+          fi
+          curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-ndk-apk.log" \
+            -d "{\"message\":\"ci: ndk-apk run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-apk\"}" > /dev/null || true
       - name: Générer les bindings Kotlin (UniFFI)
         run: |
           set -o pipefail
@@ -313,6 +404,25 @@ jobs:
             git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-gradle-apk || echo "::warning::push diag impossible"
           fi
           exit $code
+      - name: Diagnostics (log gradle APK -> branche diag-apk)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          AUTH="Authorization: token $GH_TOKEN"
+          for F in /tmp/gradle-apk.log; do
+            [ -s "$F" ] || continue
+            B64=$(base64 -w0 "$F")
+            if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-apk" > /dev/null; then
+              SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+              curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-apk\",\"sha\":\"$SHA\"}" > /dev/null || true
+            fi
+            curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-$(basename "$F")" \
+              -d "{\"message\":\"ci: gradle APK run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-apk\"}" > /dev/null || true
+          done
+
       - name: Publier l'APK en artefact
         uses: actions/upload-artifact@v4
         with:
@@ -377,7 +487,25 @@ jobs:
         run: npm install
       - name: Build
         working-directory: clients/web
-        run: npm run build
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee /tmp/build-web.log
+      - name: Diagnostics (build web -> branche diag-web)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          AUTH="Authorization: token $GH_TOKEN"
+          [ -s /tmp/build-web.log ] || exit 0
+          B64=$(base64 -w0 /tmp/build-web.log)
+          if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-web" > /dev/null; then
+            SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+            curl -s -X POST -H "$AUTH" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-web\",\"sha\":\"$SHA\"}" > /dev/null || true
+          fi
+          curl -s -X PUT -H "$AUTH" "$API/contents/run-$GITHUB_RUN_NUMBER-build-web.log" \
+            -d "{\"message\":\"ci: build web run $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-web\"}" > /dev/null || true
 
   docs:
     name: Cohérence docs
