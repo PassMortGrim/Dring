@@ -69,6 +69,10 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 		}
 	}()
 
+	// Annuaire public de bundles : dépôt (0x13) et lecture (0x14),
+	// l'échange de contacts sans copier-coller. En mémoire, borné.
+	bundles := NewBundleRegistry(DefaultBundleLimit)
+
 	app.Get("/ws/relay", websocket.New(func(c *websocket.Conn) {
 		// 0x20 Noise : handshake (jusqu'à ~200 o) ; 0x10 Put : 1+4+enveloppe.
 		c.SetReadLimit(5 + MaxEnvelopeSize + 1024)
@@ -152,6 +156,26 @@ func Register(app *fiber.App, log *slog.Logger, store Store, noiseStatic []byte)
 				}
 			} else {
 				plaintext = msg
+			}
+
+			// Annuaire de bundles : disponible en clair comme sous
+			// Noise, traité avant le protocole d'enveloppes.
+			if len(plaintext) > 0 && (plaintext[0] == FrameBundlePut || plaintext[0] == FrameBundleGet) {
+				bresp, bok := HandleBundle(bundles, plaintext)
+				if !bok {
+					return
+				}
+				bout := bresp
+				if noiseDone {
+					bout, err = noiseSend.EncryptWithAd(nil, bresp)
+					if err != nil {
+						return
+					}
+				}
+				if err := c.WriteMessage(websocket.BinaryMessage, bout); err != nil {
+					return
+				}
+				continue
 			}
 
 			resp, ok := HandleMessage(store, plaintext, uint64(time.Now().Unix()))
