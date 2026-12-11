@@ -52,6 +52,7 @@ use std::collections::{HashMap, HashSet};
 pub mod files;
 pub mod groups;
 pub mod mls;
+pub mod persist;
 
 use groups::{Group, GROUP_TAG};
 use crate::mls_group;
@@ -105,6 +106,8 @@ pub enum EngineError {
     Mls(#[from] crate::mls::MlsError),
     #[error("membre MLS inconnu")]
     MlsUnknownMember,
+    #[error("snapshot du moteur invalide ou incompatible (features)")]
+    Snapshot,
 }
 
 /// Bundle public d'identité, à partager par QR code ou lien d'invitation.

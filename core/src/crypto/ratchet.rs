@@ -168,10 +168,113 @@ pub enum RatchetError {
     TooManySkipped,
     #[error("kdf failure")]
     Kdf,
+    #[error("snapshot de session invalide")]
+    Snapshot,
 }
 
 /// Clés sautées : (dh_pub, n) -> (clé de message, nonce AEAD).
 type SkippedKeys = HashMap<([u8; 32], u32), ([u8; 32], [u8; 12])>;
+
+/// Convertit un Vec d'octets en tableau de taille exacte (snapshot).
+fn vec_arr<const N: usize>(v: Vec<u8>) -> Result<[u8; N], RatchetError> {
+    v.try_into().map_err(|_| RatchetError::Snapshot)
+}
+
+/// État sérialisable d'une session (persistance du moteur). Les champs KEM
+/// (plus de 32 octets) passent en Vec<u8>, validés au chargement.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SessionSnapshot {
+    pub rk: [u8; 32],
+    pub cks: Option<[u8; 32]>,
+    pub ckr: Option<[u8; 32]>,
+    pub dhs_secret: [u8; 32],
+    pub dhr: Option<[u8; 32]>,
+    pub ns: u32,
+    pub nr: u32,
+    pub pn: u32,
+    pub skipped: Vec<(([u8; 32], u32), ([u8; 32], [u8; 12]))>,
+    pub peer_kem_pk: Option<Vec<u8>>,
+    pub epoch_kem_ct: Option<Vec<u8>>,
+    pub pending_kem_ss: Option<[u8; 32]>,
+    #[cfg(feature = "pq")]
+    pub kem_dk_bytes: Option<Vec<u8>>,
+    #[cfg(feature = "pq")]
+    pub kem_ek: Option<Vec<u8>>,
+}
+
+impl Session {
+    /// État sérialisable de la session (persistance du moteur).
+    pub fn snapshot(&self) -> SessionSnapshot {
+        SessionSnapshot {
+            rk: self.rk,
+            cks: self.cks,
+            ckr: self.ckr,
+            dhs_secret: self.dhs.secret_bytes(),
+            dhr: self.dhr,
+            ns: self.ns,
+            nr: self.nr,
+            pn: self.pn,
+            skipped: self.skipped.iter().map(|(k, v)| (*k, *v)).collect(),
+            peer_kem_pk: self.peer_kem_pk.map(|k| k.to_vec()),
+            epoch_kem_ct: self.epoch_kem_ct.map(|c| c.to_vec()),
+            pending_kem_ss: self.pending_kem_ss,
+            #[cfg(feature = "pq")]
+            kem_dk_bytes: self
+                .kem_dk
+                .as_ref()
+                .map(pqx::decapsulation_key_bytes)
+                .map(|b| b.to_vec()),
+            #[cfg(feature = "pq")]
+            kem_ek: self.kem_ek.map(|k| k.to_vec()),
+        }
+    }
+
+    /// Reconstitue une session depuis son état sérialisé.
+    pub fn from_snapshot(s: SessionSnapshot) -> Result<Self, RatchetError> {
+        let peer_kem_pk = match s.peer_kem_pk {
+            Some(v) => Some(vec_arr(v)?),
+            None => None,
+        };
+        let epoch_kem_ct = match s.epoch_kem_ct {
+            Some(v) => Some(vec_arr(v)?),
+            None => None,
+        };
+        #[cfg(feature = "pq")]
+        let (kem_dk, kem_ek) = {
+            let dk = match &s.kem_dk_bytes {
+                Some(v) => {
+                    let bytes: [u8; prekeys::KEM_DK_BYTES] =
+                        v.as_slice().try_into().map_err(|_| RatchetError::Snapshot)?;
+                    Some(pqx::decapsulation_key_from(&bytes).map_err(|_| RatchetError::Snapshot)?)
+                }
+                None => None,
+            };
+            let ek = match &s.kem_ek {
+                Some(v) => Some(vec_arr(v.clone())?),
+                None => None,
+            };
+            (dk, ek)
+        };
+        Ok(Self {
+            rk: s.rk,
+            cks: s.cks,
+            ckr: s.ckr,
+            dhs: keys::DhKeyPair::from_secret(s.dhs_secret),
+            dhr: s.dhr,
+            ns: s.ns,
+            nr: s.nr,
+            pn: s.pn,
+            skipped: s.skipped.into_iter().collect(),
+            peer_kem_pk,
+            epoch_kem_ct,
+            pending_kem_ss: s.pending_kem_ss,
+            #[cfg(feature = "pq")]
+            kem_dk,
+            #[cfg(feature = "pq")]
+            kem_ek,
+        })
+    }
+}
 
 /// Session Double Ratchet (hybride sous la feature "pq") entre deux
 /// appareils.
