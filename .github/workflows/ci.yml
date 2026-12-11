@@ -193,6 +193,34 @@ jobs:
               git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-core.log || echo "::warning::push diag impossible"
           fi
           exit $code
+
+      - name: Diagnostics (test core)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          for F in /tmp/test-core.log; do
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG core $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG core: $L"; done
+            else
+              echo "::error::DIAG core: $N absent ou vide (echec avant l etape instrumentee)"
+            fi
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-core" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-core\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG core branche diag-core HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag core $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-core\"}")
+              echo "::error::DIAG core upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+            fi
+          done
       - name: Clippy
         working-directory: core
         run: |
@@ -213,6 +241,34 @@ jobs:
             git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diagnostics-core || echo "::warning::push diag impossible"
           fi
           exit $code
+
+      - name: Diagnostics (clippy core)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          for F in /tmp/clippy-core.log; do
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG core $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG core: $L"; done
+            else
+              echo "::error::DIAG core: $N absent ou vide (echec avant l etape instrumentee)"
+            fi
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-clippy" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-clippy\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG core branche diag-clippy HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag core $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-clippy\"}")
+              echo "::error::DIAG core upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+            fi
+          done
       - name: CLI dring-p2p (clippy + build)
         working-directory: core/cli
         env:
@@ -289,6 +345,34 @@ jobs:
               git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/PassMortGrim/Dring.git" diag-wasm.log || echo "::warning::push diag impossible"
           fi
           exit $code
+
+      - name: Diagnostics (check wasm)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          for F in /tmp/check-wasm.log; do
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG wasm $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG wasm: $L"; done
+            else
+              echo "::error::DIAG wasm: $N absent ou vide (echec avant l etape instrumentee)"
+            fi
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-wasm" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-wasm\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG wasm branche diag-wasm HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag wasm $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-wasm\"}")
+              echo "::error::DIAG wasm upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+            fi
+          done
 
   android:
     name: Binding Android (UniFFI)
@@ -603,6 +687,34 @@ jobs:
           fi
           find /tmp/dring-swift -name '*.swift' -print
           test -n "$(find /tmp/dring-swift -name '*.swift' -print -quit)" || { echo "::error::aucun fichier Swift généré"; exit 1; }
+
+      - name: Diagnostics (iOS)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          AUTH="Authorization: token $GH_TOKEN"
+          API="https://api.github.com/repos/PassMortGrim/Dring"
+          for F in /tmp/ios-device.log /tmp/ios-sim.log /tmp/uniffi-swift.log; do
+            N=$(basename "$F")
+            if [ -s "$F" ]; then
+              echo "::error::DIAG ios $N taille=$(wc -c < "$F")"
+              tail -c 3000 "$F" | tr '\n\r\t' '   ' | fold -w 600 | while IFS= read -r L; do echo "::error::DIAG ios: $L"; done
+            else
+              echo "::error::DIAG ios: $N absent ou vide (echec avant l etape instrumentee)"
+            fi
+            if [ -s "$F" ]; then
+              B64=$(base64 -w0 "$F")
+              if ! curl -sf -H "$AUTH" "$API/git/ref/heads/diag-ios" > /dev/null; then
+                SHA=$(curl -sf -H "$AUTH" "$API/git/ref/heads/main" | python3 -c "import sys,json;print(json.load(sys.stdin)['object']['sha'])")
+                RCODE=$(curl -s -o /tmp/diag-ref.json -w '%{http_code}' -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/refs" -d "{\"ref\":\"refs/heads/diag-ios\",\"sha\":\"$SHA\"}")
+                echo "::error::DIAG ios branche diag-ios HTTP=$RCODE $(head -c 150 /tmp/diag-ref.json | tr -d '\n')"
+              fi
+              UCODE=$(curl -s -o /tmp/diag-put.json -w '%{http_code}' -X PUT -H "$AUTH" -H "Content-Type: application/json" "$API/contents/run-$GITHUB_RUN_NUMBER-$N" -d "{\"message\":\"diag ios $GITHUB_RUN_NUMBER\",\"content\":\"$B64\",\"branch\":\"diag-ios\"}")
+              echo "::error::DIAG ios upload $N HTTP=$UCODE $(head -c 200 /tmp/diag-put.json | tr -d '\n')"
+            fi
+          done
 
   client:
     name: Client Web (build)
