@@ -201,7 +201,9 @@ impl DringEngine {
         e.sessions = snap
             .sessions
             .into_iter()
-            .map(|(peer, s)| Ok((peer, Session::from_snapshot(s)?)))
+            .map(|(peer, s)| {
+                Ok((peer, Session::from_snapshot(s).map_err(|_| EngineError::Snapshot)?))
+            })
             .collect::<Result<HashMap<_, _>, EngineError>>()?;
         e.groups = snap.groups.into_iter().map(|g| (g.id, g.into_group())).collect();
         e.group_seen = snap.group_seen.into_iter().collect();
