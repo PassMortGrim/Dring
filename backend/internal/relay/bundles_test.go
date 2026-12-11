@@ -45,7 +45,8 @@ func TestBundlePutGetRoundtrip(t *testing.T) {
 }
 
 func TestBundleOverwriteEtLimites(t *testing.T) {
-	r := NewBundleRegistry(2)
+	// Annuaire de 3 entrées : a (remplacé), b et c tiennent, d est refusé.
+	r := NewBundleRegistry(3)
 	var a, b, c [IdentityLen]byte
 	a[0], b[0], c[0] = 1, 2, 3
 
