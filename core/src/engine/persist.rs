@@ -267,8 +267,13 @@ mod tests {
         for env in &envs2 {
             bob.receive(env, 1001).expect("reception groupe");
         }
+        // Les messages de groupe sont stockés telle quelle (trame 0x10,
+        // décodée par le client) : vérifier la trame, pas le texte brut.
         let msgs = bob.pending_messages(1001);
-        assert_eq!(msgs.last().expect("message").ciphertext, b"suite");
+        let frame = crate::engine::groups::decode(&msgs.last().expect("message").ciphertext)
+            .expect("trame de groupe");
+        assert_eq!(frame.seq, 1);
+        assert_eq!(frame.text, b"suite");
     }
 
     #[test]
