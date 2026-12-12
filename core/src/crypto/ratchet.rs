@@ -180,6 +180,9 @@ fn vec_arr<const N: usize>(v: Vec<u8>) -> Result<[u8; N], RatchetError> {
     v.try_into().map_err(|_| RatchetError::Snapshot)
 }
 
+/// Entrée de clé sautée sérialisée : ((dh_pub, n), (clé de message, nonce)).
+type SkippedEntry = (([u8; 32], u32), ([u8; 32], [u8; 12]));
+
 /// État sérialisable d'une session (persistance du moteur). Les champs KEM
 /// (plus de 32 octets) passent en Vec<u8>, validés au chargement.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -192,7 +195,7 @@ pub struct SessionSnapshot {
     pub ns: u32,
     pub nr: u32,
     pub pn: u32,
-    pub skipped: Vec<(([u8; 32], u32), ([u8; 32], [u8; 12]))>,
+    pub skipped: Vec<SkippedEntry>,
     pub peer_kem_pk: Option<Vec<u8>>,
     pub epoch_kem_ct: Option<Vec<u8>>,
     pub pending_kem_ss: Option<[u8; 32]>,
