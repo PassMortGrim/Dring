@@ -120,6 +120,9 @@ pub struct EngineSnapshot {
     /// One-Time PreKeys non consommées : (identifiant, secret).
     pub one_time: Vec<(u64, [u8; 32])>,
     pub next_prekey_id: u64,
+    /// Compteur d'identifiants d'enveloppes : sa perte ferait réutiliser
+    /// des identifiants déjà vus par les boîtes de réception (dédup).
+    pub next_id: u64,
     pub contacts: Vec<ContactSnapshot>,
     pub sessions: Vec<([u8; 32], SessionSnapshot)>,
     pub groups: Vec<GroupSnapshot>,
@@ -146,6 +149,7 @@ impl DringEngine {
                 .map(|(&id, pair)| (id, pair.secret_bytes()))
                 .collect(),
             next_prekey_id: self.next_prekey_id,
+            next_id: self.next_id,
             contacts: self.contacts.values().map(ContactSnapshot::from_contact).collect(),
             sessions: self
                 .sessions
@@ -193,6 +197,7 @@ impl DringEngine {
             .map(|(id, secret)| (id, keys::DhKeyPair::from_secret(secret)))
             .collect();
         e.next_prekey_id = snap.next_prekey_id;
+        e.next_id = snap.next_id;
         e.contacts = snap
             .contacts
             .into_iter()
