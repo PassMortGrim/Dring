@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Bundle
 import android.widget.Button
@@ -16,6 +17,7 @@ import java.util.Base64
 import org.json.JSONObject
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import uniffi.dring_android.DringEngine
 import uniffi.dring_android.DringP2p
 import uniffi.dring_android.P2pEvent
@@ -48,11 +50,27 @@ class MainActivity : Activity() {
     private var drainActif = false
     private val handler = Handler(Looper.getMainLooper())
 
+    // Thème actif (palette + mode), persistés dans les préférences.
+    private val themes = listOf("Dring", "Signal", "Discord", "WhatsApp", "Telegram")
+    private val modes = listOf("Système", "Clair", "Sombre")
+    private lateinit var racine: LinearLayout
+    private val boutonsChoix = mutableMapOf<String, Button>()
+    private var themeActif = "Dring"
+    private var modeActif = "Système"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         System.loadLibrary("dring_android")
+        themeActif = prefs().getString("theme", "Dring") ?: "Dring"
+        modeActif = prefs().getString("mode", "Système") ?: "Système"
         buildUi()
         chargerMoteur()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Le mode système a pu changer pendant que l'app était en fond.
+        if (::racine.isInitialized) appliquerTheme()
     }
 
     private fun log(message: String) {
@@ -358,12 +376,92 @@ class MainActivity : Activity() {
         log("Recherche du bundle demandée pour " + raccourci(propre))
     }
 
+    /** Couleur d'accent de la palette active (esprit du client web). */
+    private fun accent(): Int = when (themeActif) {
+        "Signal" -> 0xFF3A76F0.toInt()
+        "Discord" -> 0xFF5865F2.toInt()
+        "WhatsApp" -> 0xFF25D366.toInt()
+        "Telegram" -> 0xFF2AABEE.toInt()
+        else -> 0xFF1E7D4F.toInt() // Dring : vert sobre
+    }
+
+    /** true en mode sombre (choix explicite ou préférence système). */
+    private fun sombre(): Boolean = when (modeActif) {
+        "Clair" -> false
+        "Sombre" -> true
+        else ->
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /** Rangée horizontale de boutons de choix (thèmes ou modes). */
+    private fun rangeeChoix(choix: List<String>, onChoix: (String) -> Unit): LinearLayout {
+        val rangee = LinearLayout(this)
+        rangee.orientation = LinearLayout.HORIZONTAL
+        for (nom in choix) {
+            val b = Button(this)
+            b.text = nom
+            b.textSize = 12f
+            b.setPadding(24, 8, 24, 8)
+            b.setOnClickListener { onChoix(nom) }
+            boutonsChoix[nom] = b
+            rangee.addView(b)
+        }
+        return rangee
+    }
+
+    /** Applique la palette active à toutes les vues, puis persiste le choix. */
+    private fun appliquerTheme() {
+        val sombre = sombre()
+        val fond = if (sombre) 0xFF101418.toInt() else 0xFFF5F6F8.toInt()
+        val surface = if (sombre) 0xFF1A2028.toInt() else 0xFFFFFFFF.toInt()
+        val texte = if (sombre) 0xFFE8ECF1.toInt() else 0xFF111418.toInt()
+        val texteSecondaire = if (sombre) 0xFF98A2B0.toInt() else 0xFF5B6470.toInt()
+        racine.setBackgroundColor(fond)
+        colorier(racine, surface, texte, texteSecondaire)
+        // Marqueur de sélection dans les libellés (● actif, ○ inactif).
+        for ((nom, b) in boutonsChoix) {
+            b.text = (if (nom == themeActif || nom == modeActif) "● " else "○ ") + nom
+        }
+        prefs().edit().putString("theme", themeActif).putString("mode", modeActif).apply()
+    }
+
+    /** Colorie récursivement les vues d'un groupe (EditText avant TextView :
+    * EditText est une sous-classe de TextView). */
+    private fun colorier(parent: ViewGroup, surface: Int, texte: Int, texteSecondaire: Int) {
+        for (i in 0 until parent.childCount) {
+            val v = parent.getChildAt(i)
+            when (v) {
+                is ViewGroup -> colorier(v, surface, texte, texteSecondaire)
+                is EditText -> {
+                    v.setBackgroundColor(surface)
+                    v.setTextColor(texte)
+                    v.setHintTextColor(texteSecondaire)
+                }
+                is Button -> {
+                    v.setBackgroundColor(accent())
+                    v.setTextColor(0xFFFFFFFF.toInt())
+                }
+                is TextView -> v.setTextColor(if (v === logView) texteSecondaire else texte)
+            }
+        }
+    }
+
     private fun buildUi() {
         val defile = ScrollView(this)
         val colonne = LinearLayout(this)
         colonne.orientation = LinearLayout.VERTICAL
         colonne.setPadding(32, 32, 32, 32)
         defile.addView(colonne)
+        racine = colonne
+        // Thème : palettes et mode d'affichage (persistés, cf. appliquerTheme).
+        val titreTheme = TextView(this)
+        titreTheme.text = "Thème"
+        titreTheme.textSize = 15f
+        titreTheme.setPadding(0, 24, 0, 8)
+        colonne.addView(titreTheme)
+        colonne.addView(rangeeChoix(themes) { t -> themeActif = t; appliquerTheme() })
+        colonne.addView(rangeeChoix(modes) { m -> modeActif = m; appliquerTheme() })
 
         identiteView = TextView(this)
         identiteView.textSize = 14f
@@ -465,6 +563,7 @@ class MainActivity : Activity() {
         })
         colonne.addView(logView)
 
+        appliquerTheme()
         setContentView(defile)
     }
 }
