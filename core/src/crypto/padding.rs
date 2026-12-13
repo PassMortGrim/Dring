@@ -99,9 +99,10 @@ mod tests {
         assert_eq!(unpad(&chunk), chunk);
         // Trop courte : inchangée.
         assert_eq!(unpad(&[0, 0]), vec![0, 0]);
-        // Bourrage non nul : hors format, inchangée.
+        // Bourrage non nul : hors format, inchangée. (La charge "abc"
+        // occupe les indices 4..7 : l'octet 7 est le premier du bourrage.)
         let mut faux = pad(b"abc");
-        faux[6] = 1;
+        faux[7] = 1;
         assert_eq!(unpad(&faux), faux);
     }
 }

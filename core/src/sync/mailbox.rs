@@ -19,6 +19,13 @@ pub enum MailboxError {
 #[derive(Default)]
 pub struct Mailbox {
     stored: HashMap<u64, Envelope>,
+    /// Ordre d'arrivée (identifiants dans l'ordre d'insertion). Le tri
+    /// ne peut pas se fier à (created_at, id) : l'horodatage est arrondi
+    /// à la minute (plusieurs messages partagent la même valeur) et
+    /// l'identifiant d'enveloppe est un compteur PROPRE à chaque
+    /// expéditeur (deux contacts émettent les mêmes identifiants).
+    /// L'ordre d'insertion local est le seul fiable.
+    ordre: Vec<u64>,
 }
 
 impl Mailbox {
@@ -35,20 +42,19 @@ impl Mailbox {
         if self.stored.contains_key(&envelope.id) {
             return Err(MailboxError::Duplicate);
         }
+        self.ordre.push(envelope.id);
         self.stored.insert(envelope.id, envelope);
         Ok(true)
     }
 
-    /// Enveloppes en attente (les plus anciennes d'abord), hors expirées.
+    /// Enveloppes en attente (ordre d'arrivée), hors expirées.
     pub fn pending(&self, now: u64) -> Vec<Envelope> {
-        let mut pending: Vec<Envelope> = self
-            .stored
-            .values()
+        self.ordre
+            .iter()
+            .filter_map(|id| self.stored.get(id))
             .filter(|e| !e.expired(now))
             .cloned()
-            .collect();
-        pending.sort_by_key(|e| (e.created_at, e.id));
-        pending
+            .collect()
     }
 
     /// Accusé de remise : retire l'enveloppe après remise à l'application.
@@ -60,6 +66,7 @@ impl Mailbox {
     pub fn purge_expired(&mut self, now: u64) -> usize {
         let before = self.stored.len();
         self.stored.retain(|_, e| !e.expired(now));
+        self.ordre.retain(|id| self.stored.contains_key(id));
         before - self.stored.len()
     }
 
@@ -76,10 +83,16 @@ impl Mailbox {
         serde_json::to_string(&self.stored.values().collect::<Vec<_>>())
     }
 
-    /// Import depuis une sauvegarde.
+    /// Import depuis une sauvegarde. L'ordre d'arrivée original n'est
+    /// pas dans la sauvegarde : repli sur le tri (created_at, id), le
+    /// meilleur ordre reconstituable.
     pub fn from_json(json: &str) -> serde_json::Result<Self> {
-        let values: Vec<Envelope> = serde_json::from_str(json)?;
-        Ok(Self { stored: values.into_iter().map(|e| (e.id, e)).collect() })
+        let mut values: Vec<Envelope> = serde_json::from_str(json)?;
+        values.sort_by_key(|e| (e.created_at, e.id));
+        Ok(Self {
+            ordre: values.iter().map(|e| e.id).collect(),
+            stored: values.into_iter().map(|e| (e.id, e)).collect(),
+        })
     }
 }
 
@@ -121,9 +134,24 @@ mod tests {
         mailbox.insert(envelope(2, 20, 25), 0).unwrap(); // expire tôt
 
         let ids: Vec<u64> = mailbox.pending(60).iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec![1, 3]); // ordre chronologique, expirée exclue
+        // Ordre d'ARRIVÉE (pas created_at : arrondi à la minute côté
+        // émission, et identifiants propres à chaque expéditeur),
+        // expirée exclue.
+        assert_eq!(ids, vec![3, 1]);
         assert_eq!(mailbox.purge_expired(30), 1);
         assert_eq!(mailbox.len(), 2);
+    }
+
+    #[test]
+    fn memes_identifiants_de_senders_differents() {
+        // Deux contacts émettent le même identifiant dans la même minute
+        // (compteurs locaux) : les deux messages sont conservés, dans
+        // l'ordre d'arrivée.
+        let mut mailbox = Mailbox::new();
+        mailbox.insert(envelope(1, 960, 100000), 960).unwrap();
+        mailbox.insert(envelope(1, 960, 100000), 960).unwrap();
+        assert!(matches!(mailbox.insert(envelope(1, 960, 100000), 960), Err(MailboxError::Duplicate)));
+        assert_eq!(mailbox.pending(960).len(), 1);
     }
 
     #[test]
