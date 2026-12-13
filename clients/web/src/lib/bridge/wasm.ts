@@ -188,6 +188,17 @@ export async function createWasmBridge(): Promise<DringBridge | null> {
     restoreEngine(identitySecret: string, dhSecret: string): EngineHandle | null {
       const info = JSON.parse(wasm.engine_restore(identitySecret, dhSecret)) as { handle: number };
       return { id: info.handle };
+    },
+
+    engineSnapshot(handle): string | null {
+      if (typeof wasm.engine_snapshot !== 'function') return null;
+      return wasm.engine_snapshot(handle.id) as string;
+    },
+
+    restoreSnapshot(snapshotHex: string): EngineHandle | null {
+      if (typeof wasm.engine_restore_snapshot !== 'function') return null;
+      const info = JSON.parse(wasm.engine_restore_snapshot(snapshotHex)) as { handle: number };
+      return { id: info.handle };
     }
   };
 

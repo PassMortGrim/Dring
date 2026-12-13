@@ -350,6 +350,23 @@ let contactMldsaSpkSig = '';
     bundleJson = JSON.stringify(bridge.myBundle(engine));
     mergePending();
     refreshMls();
+    // Le moteur a pu évoluer (réception, envoi, fichiers, MLS) : snapshot
+    // persisté si l'état a réellement changé.
+    void persistEngine();
+  }
+
+  /** Dernier snapshot écrit (déduplication des écritures IndexedDB). */
+  let lastSnapshot = '';
+
+  /** Persiste l'état complet du moteur (identités, prekeys, sessions,
+   * contacts, groupes pairwise) : au rechargement, on restaure cet état
+   * plutôt que de simples clés, et les sessions ratchetées continuent. */
+  async function persistEngine(): Promise<void> {
+    if (!bridge?.engineSnapshot || !engine) return;
+    const snap = bridge.engineSnapshot(engine);
+    if (!snap || snap === lastSnapshot) return;
+    lastSnapshot = snap;
+    await kvSet('engine-snapshot', snap);
   }
 
   function shortHex(hex: string): string {
@@ -360,17 +377,23 @@ let contactMldsaSpkSig = '';
     // Moteur WASM réel s'il est compilé, sinon interface de démonstration.
     bridge = (await createWasmBridge()) ?? createDemoBridge();
 
-    // Restauration de l'identité persistée (IndexedDB) si disponible.
-    if (bridge.restoreEngine) {
+    // Restauration de l'état complet persisté (snapshot : prekeys,
+    // sessions, contacts, groupes) ; repli sur les clés seules, puis
+    // création d'un moteur neuf au premier lancement.
+    if (bridge.restoreSnapshot) {
+      const savedSnapshot = await kvGet<string>('engine-snapshot');
+      if (savedSnapshot) engine = bridge.restoreSnapshot(savedSnapshot);
+      restored = engine !== null;
+    }
+    if (!engine && bridge.restoreEngine) {
       const savedKeys = await kvGet<{ identitySecret: string; dhSecret: string }>('engine-keys');
       if (savedKeys) engine = bridge.restoreEngine(savedKeys.identitySecret, savedKeys.dhSecret);
       restored = engine !== null;
     }
     if (!engine) engine = bridge.createEngine();
-    if (bridge.engineSecrets && engine) {
-      const secrets = bridge.engineSecrets(engine);
-      if (secrets) await kvSet('engine-keys', secrets);
-    }
+    // Premier lancement (ou snapshot indisponible) : écrit immédiatement,
+    // refresh() le mettra à jour après chaque mutation.
+    void persistEngine();
 
     myIdentity = bridge.myIdentity(engine);
 

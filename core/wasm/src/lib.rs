@@ -150,6 +150,29 @@ pub fn engine_dh_secret(handle: u32) -> Result<String, JsError> {
     with_engine(handle, |e| Ok(hex(&e.dh_secret_bytes())))
 }
 
+/// État complet du moteur (hex) : identités, prekeys, sessions, contacts,
+/// groupes. À persister tel quel côté hôte (IndexedDB) et à recharger via
+/// engine_restore_snapshot : prekeys et sessions survivent au rechargement.
+#[wasm_bindgen]
+pub fn engine_snapshot(handle: u32) -> Result<String, JsError> {
+    with_engine(handle, |e| Ok(hex(&e.snapshot_json())))
+}
+
+/// Restaure un moteur depuis un état complet engine_snapshot ; renvoie le
+/// même JSON que engine_create (bundle IDENTIQUE : plus de ré-échange).
+#[wasm_bindgen]
+pub fn engine_restore_snapshot(snapshot_hex: String) -> Result<String, JsError> {
+    let bytes = unhex(&snapshot_hex)?;
+    let engine =
+        DringEngine::from_snapshot_json(&bytes).map_err(|e| JsError::new(&e.to_string()))?;
+    let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
+    let bundle = engine.bundle();
+    ENGINES.lock().expect("moteurs").insert(handle, engine);
+    let mut value = bundle_to_json(&bundle);
+    value["handle"] = json!(handle);
+    Ok(value.to_string())
+}
+
 /// Ajoute un contact après vérification de son bundle signé.
 #[wasm_bindgen]
 pub fn engine_add_contact(

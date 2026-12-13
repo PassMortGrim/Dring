@@ -171,4 +171,8 @@ export interface DringBridge {
   engineSecrets?(handle: EngineHandle): EngineSecrets | null;
   /** Restaure un moteur depuis des clés persistées ; null si indisponible. */
   restoreEngine?(identitySecret: string, dhSecret: string): EngineHandle | null;
+  /** État complet du moteur (hex) à persister ; null si indisponible. */
+  engineSnapshot?(handle: EngineHandle): string | null;
+  /** Restaure un moteur depuis un état complet (hex) ; null si indisponible. */
+  restoreSnapshot?(snapshotHex: string): EngineHandle | null;
 }
