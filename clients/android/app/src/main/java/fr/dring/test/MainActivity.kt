@@ -97,13 +97,44 @@ class MainActivity : Activity() {
         bundleView.setText(e.bundleJson())
     }
 
+    /** Dernier snapshot écrit (déduplication des écritures). */
+    private var dernierSnapshot: ByteArray? = null
+
+    /** Persiste l'état complet du moteur (identités, prekeys, sessions,
+     * contacts) : au redémarrage, plus besoin de ré-échanger les
+     * bundles et les sessions ratchetées continuent. */
+    private fun sauverSnapshot() {
+        val e = engine ?: return
+        try {
+            val snap = e.snapshot()
+            if (snap.contentEquals(dernierSnapshot)) return
+            dernierSnapshot = snap
+            prefs().edit()
+                .putString("snapshot", Base64.getEncoder().encodeToString(snap))
+                .apply()
+        } catch (err: Throwable) {
+            log("Snapshot non sauvegardé : " + (err.message ?: err.javaClass.simpleName))
+        }
+    }
+
     private fun chargerMoteur() {
         val p = prefs()
+        val snapshot = p.getString("snapshot", null)
+        if (snapshot != null) {
+            try {
+                engine = DringEngine.fromSnapshot(Base64.getDecoder().decode(snapshot))
+                log("Moteur rechargé (état complet), identité : " + raccourci(engine!!.identity()))
+                rafraichirMoteur()
+                return
+            } catch (err: Throwable) {
+                log("Snapshot illisible (" + (err.message ?: "?") + ") : repli sur les clés seules")
+            }
+        }
         val id = p.getString("identity", null)
         val dh = p.getString("dh", null)
         if (id != null && dh != null) {
             engine = DringEngine.fromSecrets(Base64.getDecoder().decode(id), Base64.getDecoder().decode(dh))
-            log("Moteur rechargé, identité : " + raccourci(engine!!.identity()))
+            log("Moteur rechargé (clés seules), identité : " + raccourci(engine!!.identity()))
         } else {
             val e = DringEngine()
             engine = e
@@ -113,6 +144,8 @@ class MainActivity : Activity() {
                 .apply()
             log("Premier lancement, identité : " + raccourci(e.identity()))
         }
+        // Premier snapshot (ou snapshot régénéré après un repli).
+        sauverSnapshot()
         rafraichirMoteur()
     }
 
@@ -129,6 +162,7 @@ class MainActivity : Activity() {
         } else {
             log("Contact ajouté : " + raccourci(id))
         }
+        sauverSnapshot()
     }
 
     private fun envoyer(texte: String) {
@@ -140,6 +174,7 @@ class MainActivity : Activity() {
         val enveloppe = e.sendTextHex(d, texte, maintenant())
         copier("enveloppe hex", enveloppe)
         log("Envoyé (enveloppe copiée, colle-la chez le pair) : " + texte)
+        sauverSnapshot()
     }
 
     private fun recevoir(enveloppeHex: String) {
@@ -156,6 +191,7 @@ class MainActivity : Activity() {
             log("Reçu de " + raccourci(m.sender) + " : " + m.text)
             e.acknowledge(m.id)
         }
+        sauverSnapshot()
     }
 
     private fun drainerEvenements() {
@@ -178,6 +214,7 @@ class MainActivity : Activity() {
         if (!drainActif) return
         try { drainerEvenements() } catch (_: Throwable) { }
         try { drainerRelais() } catch (_: Throwable) { }
+        try { sauverSnapshot() } catch (_: Throwable) { }
         handler.postDelayed({ boucleDrain() }, 500)
     }
 
@@ -355,6 +392,8 @@ class MainActivity : Activity() {
                 .putString("identity", Base64.getEncoder().encodeToString(e.identitySecret()))
                 .putString("dh", Base64.getEncoder().encodeToString(e.dhSecret()))
                 .apply()
+            dernierSnapshot = null
+            sauverSnapshot()
             rafraichirMoteur()
             log("Nouveau moteur, identité : " + raccourci(e.identity()))
         })

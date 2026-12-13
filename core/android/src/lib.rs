@@ -260,6 +260,20 @@ impl DringEngine {
         Ok(Self { inner: Mutex::new(CoreEngine::from_keys(identity_secret, dh_secret)) })
     }
 
+    /// Recharge un moteur depuis un état complet snapshot() : prekeys,
+    /// sessions ratchetées, contacts et groupes pairwise reprennent là
+    /// où ils s'étaient arrêtés. Échoue proprement si l'état est
+    /// illisible ou d'une version incompatible (features différentes).
+    #[uniffi::constructor]
+    pub fn from_snapshot(snapshot: Vec<u8>) -> Result<Self> {
+        Ok(Self {
+            inner: Mutex::new(
+                CoreEngine::from_snapshot_json(&snapshot)
+                    .map_err(|err| DringError::Engine(err.to_string()))?,
+            ),
+        })
+    }
+
     /// Identité Ed25519 publique (hex).
     pub fn identity(&self) -> String {
         hex(&self.lock().identity())
@@ -273,6 +287,14 @@ impl DringEngine {
     /// Secret X25519 statique (à persister, Keystore recommandé).
     pub fn dh_secret(&self) -> Vec<u8> {
         self.lock().dh_secret_bytes().to_vec()
+    }
+
+    /// État complet du moteur (JSON sérialisé) : identités, prekeys,
+    /// sessions, contacts, groupes. À persister tel quel par l'app
+    /// (fichier interne, de préférence chiffré via Keystore) et à
+    /// recharger via from_snapshot au lancement suivant.
+    pub fn snapshot(&self) -> Vec<u8> {
+        self.lock().snapshot_json()
     }
 
     /// Bundle public signé, format JSON dring:v2 (QR, partage).
@@ -603,6 +625,27 @@ pub struct MlsGroupSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_reprend_prekeys_et_session() {
+        let alice = DringEngine::new();
+        let bob = DringEngine::new();
+        alice.add_contact_json(bob.bundle_json()).expect("contact alice");
+        bob.add_contact_json(alice.bundle_json()).expect("contact bob");
+        let env = alice.send_text_hex(bob.identity(), "salut".into(), 1000).expect("envoi");
+        bob.receive(unhex(&env).expect("hex"), 1000).expect("reception");
+
+        // Rechargement complet : même identité, même bundle, session
+        // ratchetée restaurée (le 2e message est déchiffré).
+        let restored = DringEngine::from_snapshot(bob.snapshot()).expect("restore");
+        assert_eq!(restored.identity(), bob.identity());
+        assert_eq!(restored.bundle_json(), bob.bundle_json());
+        let env2 = alice.send_text_hex(bob.identity(), "encore".into(), 1001).expect("envoi 2");
+        restored.receive(unhex(&env2).expect("hex"), 1001).expect("reception 2");
+        let msgs = restored.pending_messages(1001);
+        assert!(!msgs.is_empty());
+        assert_eq!(msgs[0].text, "encore");
+    }
 
     /// Deux moteurs liés (bundles vérifiés dans les deux sens).
     fn engine_pair() -> (DringEngine, DringEngine) {
