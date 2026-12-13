@@ -72,6 +72,16 @@ use crate::sync::outbox::Outbox;
 /// Durée de vie par défaut d'un message (7 jours, purge RGPD).
 pub const MESSAGE_TTL_SECS: u64 = 7 * 24 * 3600;
 
+/// Arrondi des horodatages visibles au transport (relais, boîtes) : la
+/// seconde d'émission réelle n'est jamais révélée, seulement la minute.
+/// Réduit la corrélation temporelle côté serveur.
+pub const TS_ROUNDING_SECS: u64 = 60;
+
+/// Arrondit un horodatage au multiple de TS_ROUNDING_SECS inférieur.
+fn horodatage_arrondi(now: u64) -> u64 {
+    now - now % TS_ROUNDING_SECS
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("unknown contact")]
@@ -627,8 +637,19 @@ impl DringEngine {
         self.encrypt_to(to, plaintext, now)
     }
 
-    /// Chiffrement pairwise partagé par send et send_group.
+    /// Chiffrement pairwise partagé par send et send_group : la charge
+    /// est paddée avant chiffrement (la longueur au transport ne révèle
+    /// que la classe de taille, cf. crypto::padding).
     fn encrypt_to(&mut self, to: &[u8; 32], plaintext: &[u8], now: u64) -> Result<Envelope, EngineError> {
+        self.encrypt_to_raw(to, &crate::crypto::padding::pad(plaintext), now)
+    }
+
+    /// Chiffrement brut, sans padding : réservé aux chunks de fichiers,
+    /// où gonfler chaque chunk de 48 Kio coûterait ~33 % de bande
+    /// passante sur BLE/LoRa (la taille d'un fichier est de toute façon
+    /// bornée par MAX_FILE_BYTES, et le nombre de chunks révèle déjà sa
+    /// classe de taille).
+    fn encrypt_to_raw(&mut self, to: &[u8; 32], plaintext: &[u8], now: u64) -> Result<Envelope, EngineError> {
         let payload = if let Some(session) = self.sessions.get_mut(to) {
             let (header, ciphertext) = session.encrypt(plaintext, &[]).map_err(|_| EngineError::Crypto)?;
             EngineMessage::Data { sender: self.identity(), header, ciphertext }.serialize()
@@ -727,13 +748,17 @@ impl DringEngine {
         };
 
         self.next_id = self.next_id.wrapping_add(1);
+        // Horodatage sur le câble arrondi à la minute : le relais ne
+        // voit pas la seconde d'émission. Le TTL court à partir de
+        // l'horodatage arrondi (7 jours, marge de 59 s sans objet).
+        let created = horodatage_arrondi(now);
         let envelope = Envelope {
             id: self.next_id,
             recipient: *to,
             sender: self.identity(),
             ciphertext: payload,
-            created_at: now,
-            expires_at: now + MESSAGE_TTL_SECS,
+            created_at: created,
+            expires_at: created + MESSAGE_TTL_SECS,
         };
         self.outbox.push(envelope.clone(), now);
         Ok(envelope)
@@ -849,13 +874,17 @@ impl DringEngine {
                     my_kem,
                 );
                 let plaintext = session.decrypt(&header, &ciphertext, &[]).map_err(|_| EngineError::Crypto)?;
+                // Retire le bourrage de l'expéditeur (tolérant : une
+                // charge non paddée repasse telle quelle).
                 self.sessions.insert(sender, session);
-                (sender, plaintext)
+                (sender, crate::crypto::padding::unpad(&plaintext))
             }
             EngineMessage::Data { sender, header, ciphertext } => {
                 let session = self.sessions.get_mut(&sender).ok_or(EngineError::NoSession)?;
                 let plaintext = session.decrypt(&header, &ciphertext, &[]).map_err(|_| EngineError::Crypto)?;
-                (sender, plaintext)
+                // Retire le bourrage de l'expéditeur (tolérant : une
+                // charge non paddée repasse telle quelle).
+                (sender, crate::crypto::padding::unpad(&plaintext))
             }
         };
         // Payload de groupe (fan-out pairwise) : découverte ou mise à jour
@@ -941,7 +970,7 @@ impl DringEngine {
                 name: name.to_string(),
                 data,
             });
-            self.encrypt_to(to, &payload, now)?;
+            self.encrypt_to_raw(to, &payload, now)?;
         }
         Ok(files::SentFile { transfer_id, chunks: total as usize })
     }
@@ -1250,6 +1279,43 @@ mod tests {
         carol.add_contact(bundles[2]).unwrap();
         carol.add_contact(bundles[0]).unwrap();
         (alice, bob, carol)
+    }
+
+    #[test]
+    fn padding_masque_la_classe_de_taille() {
+        let mut alice = DringEngine::new();
+        let mut bob = DringEngine::new();
+        alice.add_contact(bob.bundle()).expect("contact");
+        bob.add_contact(alice.bundle()).expect("contact");
+        // Premier message : établit la session (SessionRequest).
+        let init = alice.send(&bob.identity(), b"bonjour", 1000).expect("envoi");
+        bob.receive(&init, 1000).expect("reception");
+        // Deux messages de tailles différentes, même palier : mêmes
+        // longueurs de chiffré au transport.
+        let petit = alice.send(&bob.identity(), b"a", 1001).expect("envoi");
+        let moyen = alice.send(&bob.identity(), &[b'x'; 50], 1002).expect("envoi");
+        assert_eq!(petit.ciphertext.len(), moyen.ciphertext.len());
+        // Les contenus exacts sont restaurés côté destinataire.
+        bob.receive(&petit, 1002).expect("reception");
+        bob.receive(&moyen, 1002).expect("reception");
+        let msgs = bob.pending_messages(1002);
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[1].ciphertext, b"a");
+        assert_eq!(msgs[2].ciphertext, &[b'x'; 50][..]);
+    }
+
+    #[test]
+    fn horodatage_arrondi_a_la_minute() {
+        let mut alice = DringEngine::new();
+        let mut bob = DringEngine::new();
+        alice.add_contact(bob.bundle()).expect("contact");
+        bob.add_contact(alice.bundle()).expect("contact");
+        let env = alice.send(&bob.identity(), b"salut", 1234).expect("envoi");
+        assert_eq!(env.created_at, 1200);
+        assert_eq!(env.expires_at, 1200 + MESSAGE_TTL_SECS);
+        // Une émission pile sur une minute reste sur la minute.
+        let env2 = alice.send(&bob.identity(), b"encore", 1260).expect("envoi 2");
+        assert_eq!(env2.created_at, 1260);
     }
 
     fn deliver(eng: &mut DringEngine, envelopes: &[Envelope], now: u64) {
