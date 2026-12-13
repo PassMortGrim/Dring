@@ -12,15 +12,18 @@
 //! Les bundles s'échangent par fichiers, instances en marche :
 //! `/export alice.json` puis, chez le pair, `/contact alice.json`
 //! (et réciproquement). Pas d'inconnus par défaut, c'est une
-//! propriété de sécurité du moteur. Les prekeys (SPK/OPK) sont
-//! régénérées à chaque lancement : un bundle copié avant un
-//! redémarrage est périmé.
+//! propriété de sécurité du moteur. L'état complet du moteur
+//! (identités, prekeys, sessions ratchetées, contacts) persiste dans
+//! dring-p2p-<seed>.snapshot.json : après un redémarrage, le bundle
+//! publié est IDENTIQUE (pas besoin de ré-échanger les bundles) et
+//! les conversations en cours continuent de déchiffrer.
 //! Chaque ligne tapée est chiffrée par le moteur (X3DH + Double
 //! Ratchet, wire SessionRequest 0x01 / Data 0x02), transportée dans
 //! l'enveloppe P2P 0x30 par gossip, déchiffrée et affichée chez le
 //! pair. L'identité du moteur est dérivée de --seed (stable d'un
 //! lancement à l'autre) ; le registre des contacts persiste dans
-//! dring-p2p-<seed>.state.json. `--horodatage` préfixe l'affichage
+//! dring-p2p-<seed>.state.json et l'état du moteur dans
+//! dring-p2p-<seed>.snapshot.json. `--horodatage` préfixe l'affichage
 //! d'une heure UTC (option de confort, à la manière d'un réglage
 //! d'app).
 
@@ -184,6 +187,15 @@ fn save_etat(path: &str, etat: &Etat) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+/// Persiste l'état complet du moteur (identités, prekeys, sessions,
+/// contacts) dans le snapshot JSON. Appelé après chaque mutation : un
+/// redémarrage reprend exactement là où l'instance s'était arrêtée.
+fn save_snapshot(engine: &DringEngine, path: &str) {
+    if let Err(e) = std::fs::write(path, engine.snapshot_json()) {
+        eprintln!("snapshot non sauvegardé : {e}");
+    }
+}
+
 fn maintenant() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -222,8 +234,9 @@ fn ajouter_contact(
         .iter_mut()
         .find(|f| f.bundle.identity == id_hex)
     {
-        // Fiche existante : le bundle frais remplace l'ancien, les
-        // prekeys du pair ayant été régénérées à son redémarrage.
+        // Fiche existante : le bundle frais remplace l'ancien. Utile
+        // après une première installation du pair ou si son snapshot a
+        // été perdu (ses prekeys ont alors été régénérées).
         Some(f) => {
             f.bundle = bj;
             f.session = false;
@@ -248,6 +261,7 @@ fn traiter_recu(
     horodatage: bool,
     fil: &str,
     data: &[u8],
+    snapshot: &str,
 ) {
     let now = maintenant();
     let enveloppe = match p2p::decode(data) {
@@ -290,22 +304,42 @@ fn traiter_recu(
             let _ = engine.acknowledge(m.id);
         }
     }
+    // Le moteur a pu changer (session établie, dédup, acquittement) :
+    // le snapshot reflète le nouvel état.
+    save_snapshot(engine, snapshot);
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = parse_opts()?;
 
-    // Moteur : identité dérivée de --seed (stable d'un lancement à
-    // l'autre) ; sessions et ratchets vivent en mémoire.
+    // Moteur : état complet restauré depuis le snapshot s'il existe
+    // (identités, prekeys, sessions, contacts) ; sinon, identité
+    // dérivée de --seed (stable d'un lancement à l'autre, premier
+    // lancement).
     let state_path = opts
         .state
         .clone()
         .unwrap_or_else(|| format!("dring-p2p-{}.state.json", opts.seed));
+    let snapshot_path = if let Some(base) = state_path.strip_suffix(".state.json") {
+        format!("{base}.snapshot.json")
+    } else {
+        format!("{state_path}.snapshot.json")
+    };
     let mut etat: Etat = load_etat(&state_path);
-    let identity = derive(&opts.seed, "identity");
-    let dh = derive(&opts.seed, "dh");
-    let mut engine = DringEngine::from_keys(identity, dh);
+    let mut engine = match std::fs::read(&snapshot_path) {
+        Ok(bytes) => match DringEngine::from_snapshot_json(&bytes) {
+            Ok(e) => {
+                eprintln!("état restauré : {snapshot_path}");
+                e
+            }
+            Err(e) => {
+                eprintln!("snapshot illisible ({e}) : moteur recréé depuis --seed");
+                DringEngine::from_keys(derive(&opts.seed, "identity"), derive(&opts.seed, "dh"))
+            }
+        },
+        Err(_) => DringEngine::from_keys(derive(&opts.seed, "identity"), derive(&opts.seed, "dh")),
+    };
 
     // Export du bundle (à transmettre au pair avant de discuter).
     if let Some(path) = &opts.export_bundle {
@@ -313,8 +347,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(path, json)?;
         eprintln!("bundle exporté : {path}");
     }
-    // Fichier bundle régénéré à CHAQUE démarrage (prekeys neuves) :
-    // après un redémarrage, le pair doit refaire /contact avec lui.
+    // Fichier bundle réécrit à chaque démarrage : IDENTIQUE d'un
+    // lancement à l'autre tant que le snapshot existe (prekeys
+    // conservées). Le pair n'a plus besoin de refaire /contact après
+    // un simple redémarrage de cette instance.
     let bundle_path = format!("dring-p2p-{}.bundle.json", opts.seed);
     let json = serde_json::to_string_pretty(&BundleJson::from_bundle(&engine.bundle()))?;
     std::fs::write(&bundle_path, json)?;
@@ -327,16 +363,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     // Contacts du registre : identités conservées (résolution de
-    // --dest), mais bundles NON rechargés : ceux du pair datent
-    // d'avant son redémarrage, ses prekeys ont été régénérées. Un
-    // /contact avec son fichier .bundle.json remet la fiche à jour.
+    // --dest). Sans snapshot (premier lancement, ou snapshot perdu),
+    // les bundles du registre datent d'avant : un /contact avec le
+    // .bundle.json frais du pair remet la fiche à jour.
     if !etat.contacts.is_empty() {
-        eprintln!(
-            "registre : {} contact(s) connu(s), bundles probablement périmés (le pair a peut-être redémarré) : refaites /contact avec son .bundle.json",
-            etat.contacts.len()
-        );
+        eprintln!("registre : {} contact(s) connu(s)", etat.contacts.len());
     }
     save_etat(&state_path, &etat)?;
+    // Snapshot écrit dès le premier lancement : le pair (ou un
+    // redémarrage) repartira avec ces prekeys.
+    save_snapshot(&engine, &snapshot_path);
 
     // Destinataire : --dest <hex>, sinon l'unique contact connu. Sans
     // contact au démarrage, l'instance reste en marche : /export puis
@@ -395,7 +431,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     SwarmEvent::Behaviour(be) => match be {
                         GossipEvent::Gossipsub(libp2p::gossipsub::Event::Message { message, .. }) => {
                             let fil = message.topic.to_string();
-                            traiter_recu(&mut engine, &mut vus, opts.horodatage, &fil, &message.data);
+                            traiter_recu(
+                                &mut engine,
+                                &mut vus,
+                                opts.horodatage,
+                                &fil,
+                                &message.data,
+                                &snapshot_path,
+                            );
                         }
                         other => {
                             for peer in on_event(&mut swarm, other) {
@@ -420,9 +463,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if t.is_empty() {
                             continue;
                         }
-                        // Commandes locales : les prekeys (SPK/OPK) sont
-                        // régénérées à chaque lancement, les bundles
-                        // s'échangent donc instances en marche.
+                        // Commandes locales : /export écrit le bundle
+                        // courant (stable grâce au snapshot), /contact
+                        // charge celui du pair.
                         if let Some(rest) = t.strip_prefix("/export ") {
                             let path = rest.trim();
                             match serde_json::to_string_pretty(&BundleJson::from_bundle(
@@ -443,6 +486,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Err(e) = save_etat(&state_path, &etat) {
                                 eprintln!("sauvegarde impossible : {e}");
                             }
+                            save_snapshot(&engine, &snapshot_path);
                             continue;
                         }
                         let now = maintenant();
@@ -486,8 +530,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     Ok(_) => {
                                         engine.mark_sent(env.id);
                                         // Première session avec ce pair : la
-                                        // fiche perd son OPK (usage unique), un
-                                        // redémarrage repartira sans OPK.
+                                        // fiche le note (l'OPK consommée est
+                                        // retirée, côté moteur et snapshot).
                                         if let Some(f) = etat
                                             .contacts
                                             .iter_mut()
@@ -499,6 +543,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                                 save_etat(&state_path, &etat)?;
                                             }
                                         }
+                                        // Le ratchet a avancé : snapshot immédiat.
+                                        save_snapshot(&engine, &snapshot_path);
                                     }
                                     Err(e) => {
                                         eprintln!("échec de publication : {e}");
@@ -515,5 +561,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     save_etat(&state_path, &etat)?;
+    save_snapshot(&engine, &snapshot_path);
     Ok(())
 }

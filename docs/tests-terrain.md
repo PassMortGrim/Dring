@@ -135,8 +135,12 @@ Ce test valide la pile libp2p embarquée dans l'APK Android
 - Le dial aboutit et l'état P2P passe à connecté des deux côtés.
 - Un message envoyé via P2P est reçu et déchiffré sur l'autre
   téléphone, sans aucun serveur ni relais en jeu.
-- Après redémarrage d'une application, les prekeys sont
-  régénérées : ré-échanger les bundles avant de renvoyer.
+- Après redémarrage d'une application Android, les prekeys sont
+  régénérées (la persistance moteur existe côté core, pas encore
+  câblée dans l'app) : ré-échanger les bundles avant de renvoyer.
+  Le CLI dring-p2p persiste en revanche son état complet
+  (dring-p2p-<seed>.snapshot.json) : bundles et sessions survivent
+  au redémarrage, pas besoin de ré-échanger.
 
 ## Limites connues (à ce stade)
 
