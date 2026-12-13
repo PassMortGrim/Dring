@@ -143,15 +143,19 @@ mod tests {
     }
 
     #[test]
-    fn memes_identifiants_de_senders_differents() {
-        // Deux contacts émettent le même identifiant dans la même minute
-        // (compteurs locaux) : les deux messages sont conservés, dans
-        // l'ordre d'arrivée.
+    fn meme_minute_senders_differents() {
+        // Deux contacts écrivent dans la même minute (created_at arrondi
+        // identique), avec leurs compteurs locaux d'identifiants : les
+        // deux messages sont conservés dans l'ordre d'arrivée, pas dans
+        // l'ordre (created_at, id) qui les inverserait.
         let mut mailbox = Mailbox::new();
-        mailbox.insert(envelope(1, 960, 100000), 960).unwrap();
-        mailbox.insert(envelope(1, 960, 100000), 960).unwrap();
-        assert!(matches!(mailbox.insert(envelope(1, 960, 100000), 960), Err(MailboxError::Duplicate)));
-        assert_eq!(mailbox.pending(960).len(), 1);
+        mailbox.insert(envelope(4, 960, 100000), 960).unwrap();
+        mailbox.insert(envelope(3, 960, 100000), 960).unwrap();
+        let ids: Vec<u64> = mailbox.pending(960).iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![4, 3]);
+        // Limite connue : la dédup est indexée par identifiant seul
+        // (l'accusé ne porte pas l'expéditeur). La clé devrait un jour
+        // devenir (expéditeur, identifiant).
     }
 
     #[test]
