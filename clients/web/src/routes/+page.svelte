@@ -7,6 +7,7 @@
   import type { DringBridge, EngineHandle, GroupInfo, GroupMessageJson, IdentityBundleJson, MlsGroupInfo, PendingMessage } from '$lib/bridge/types';
   import { RelayClient, envelopeIdFromHex, type RelayStatus } from '$lib/transport/relay';
   import { P2PClient, type P2pStatus } from '$lib/transport/webrtc';
+  import { CallClient, type CallMedia, type CallStatus } from '$lib/transport/call';
   import { BleClient, bleSupported, type BleStatus } from '$lib/transport/ble';
   import { parseBundleJson, parseBundlePayload } from '$lib/qr';
   import { kvGet, kvSet } from '$lib/storage';
@@ -115,6 +116,25 @@ let contactMldsaSpkSig = '';
   let bleStatus: BleStatus = 'disconnected';
   let bleTimer: ReturnType<typeof setInterval> | null = null;
   let bleMtu = 0;
+
+  // ---- Appels audio/vidéo (WebRTC, média direct) ---------------------------
+
+  let call: CallClient | null = null;
+  let callStatus: CallStatus = 'off';
+  let callFrom = '';
+  let callMedia: CallMedia = { audio: true, video: false };
+  let callError = '';
+  let callRemoteStream: MediaStream | null = null;
+  let callLocalStream: MediaStream | null = null;
+  let callMuted = false;
+  let callCameraOff = false;
+  let callVideoEl: HTMLVideoElement | null = null;
+  let callLocalVideoEl: HTMLVideoElement | null = null;
+  let callAudioEl: HTMLAudioElement | null = null;
+
+  $: if (callVideoEl) callVideoEl.srcObject = callRemoteStream;
+  $: if (callLocalVideoEl) callLocalVideoEl.srcObject = callLocalStream;
+  $: if (callAudioEl) callAudioEl.srcObject = callRemoteStream;
 
   /** Fil visible : messages du contact ou du groupe actif, dans l'ordre. */
   $: thread = activeMls
@@ -477,6 +497,7 @@ let contactMldsaSpkSig = '';
     relay?.disconnect();
     p2p?.disconnect();
     ble?.disconnect();
+    call?.disconnect();
   });
 
   function setMode(m: Mode) {
@@ -708,6 +729,85 @@ let contactMldsaSpkSig = '';
     p2p?.disconnect();
     p2pStatus = 'disconnected';
     p2pNoise = false;
+  }
+
+
+  // ---- Appels audio/vidéo (WebRTC, média direct) ---------------------------
+
+  const callLabels: Record<CallStatus, string> = {
+    off: 'Disponible',
+    outgoing: 'Appel en cours…',
+    ringing: 'Appel entrant',
+    active: 'En communication'
+  };
+
+  function wireCall(client: CallClient) {
+    client.onStatus = (s) => (callStatus = s);
+    client.onIncoming = (from, media) => {
+      callFrom = from;
+      callMedia = media;
+    };
+    client.onRemoteStream = (s) => (callRemoteStream = s);
+    client.onLocalStream = (s) => (callLocalStream = s);
+    client.onEnded = (info) => {
+      callFrom = '';
+      callMedia = { audio: true, video: false };
+      callRemoteStream = null;
+      callLocalStream = null;
+      callMuted = false;
+      callCameraOff = false;
+      if (info) callError = 'Appel ' + info + '.';
+    };
+  }
+
+  async function startCall(video: boolean) {
+    callError = '';
+    if (callStatus !== 'off') {
+      callError = 'Un appel est déjà en cours.';
+      return;
+    }
+    if (!$remotePeerId.trim()) {
+      callError = "Renseignez l'identifiant du pair distant (section P2P).";
+      return;
+    }
+    if (!call) {
+      call = new CallClient();
+      wireCall(call);
+    }
+    try {
+      await call.ensureConnected($signalBase.trim(), $peerId);
+      await call.call($remotePeerId.trim(), { audio: true, video });
+    } catch (e) {
+      callError = 'Appel impossible : ' + (e as Error).message;
+      call.disconnect();
+    }
+  }
+
+  async function acceptCall() {
+    if (!call) return;
+    callError = '';
+    try {
+      await call.accept();
+    } catch (e) {
+      callError = "Impossible d'accepter : " + (e as Error).message;
+      call.reject();
+    }
+  }
+
+  function rejectCall() {
+    call?.reject();
+  }
+
+  function hangupCall() {
+    call?.hangup();
+  }
+
+  function toggleCallMute() {
+    if (call) callMuted = call.toggleMute();
+  }
+
+  function toggleCallCamera() {
+    if (call) callCameraOff = call.toggleCamera();
   }
 
   // ---- Transport BLE : Web Bluetooth, sans Internet -------------------------
@@ -1241,6 +1341,62 @@ let contactMldsaSpkSig = '';
           Connexion directe entre navigateurs : la signalisation SDP passe par
           le serveur d'appels, le contenu ne transite jamais par lui. Canal
           DTLS + Noise (liaison Ed25519) + Double Ratchet.
+        </p>
+      {:else}
+        <p class="muted-note">Requiert le moteur WASM compilé.</p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>Appels (WebRTC, média direct)</h2>
+      {#if bridge?.kind === 'wasm'}
+        <div class="relay-row">
+          <button on:click={() => startCall(false)} disabled={callStatus !== 'off'}>Appel audio</button>
+          <button on:click={() => startCall(true)} disabled={callStatus !== 'off'}>Appel vidéo</button>
+          <span class="badge" class:wasm={callStatus === 'active'}>{callLabels[callStatus]}</span>
+        </div>
+        {#if callStatus === 'ringing'}
+          <p class="muted-note">
+            Appel entrant ({callMedia.video ? 'vidéo' : 'audio'}) de {callFrom ? shortHex(callFrom) : '…'}
+          </p>
+          <div class="relay-row">
+            <button on:click={acceptCall}>Accepter</button>
+            <button on:click={rejectCall}>Refuser</button>
+          </div>
+        {/if}
+        {#if callStatus === 'active'}
+          <div class="relay-row">
+            <button on:click={hangupCall}>Raccrocher</button>
+            <button on:click={toggleCallMute}>{callMuted ? 'Réactiver le micro' : 'Couper le micro'}</button>
+            {#if callMedia.video}
+              <button on:click={toggleCallCamera}>{callCameraOff ? 'Réactiver la caméra' : 'Couper la caméra'}</button>
+            {/if}
+          </div>
+          {#if callMedia.video}
+            <video
+              bind:this={callVideoEl}
+              autoplay
+              playsinline
+              style="width: 100%; max-width: 480px; border-radius: 8px; background: #000;"
+            ></video>
+            <video
+              bind:this={callLocalVideoEl}
+              autoplay
+              playsinline
+              muted
+              style="width: 160px; border-radius: 8px; background: #000;"
+            ></video>
+          {:else}
+            <audio bind:this={callAudioEl} autoplay></audio>
+          {/if}
+        {/if}
+        {#if callError}
+          <p class="muted-note">{callError}</p>
+        {/if}
+        <p class="muted-note">
+          L'appel réutilise l'identifiant de pair distant du transport P2P et
+          un canal de signalisation dédié (suffixe -call). Audio/vidéo chiffrés
+          DTLS-SRTP en direct entre navigateurs, jamais via le serveur.
         </p>
       {:else}
         <p class="muted-note">Requiert le moteur WASM compilé.</p>
