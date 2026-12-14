@@ -26,9 +26,9 @@ type Config struct {
 	// Fédération serveur-à-serveur (NATS) : "1" (défaut) si le broker est
 	// joignable, "0" pour forcer un relais autonome. FedRelayID : identité
 	// du relais dans la fédération (générée au démarrage si vide).
-	Federation      string
-	FedRelayID      string
-	LogLevel        string
+	Federation string
+	FedRelayID string
+	LogLevel   string
 }
 
 func env(key, fallback string) string {
