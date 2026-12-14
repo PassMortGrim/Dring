@@ -23,6 +23,9 @@ import uniffi.dring_android.DringP2p
 import uniffi.dring_android.P2pEvent
 import uniffi.dring_android.DringRelay
 import uniffi.dring_android.RelayEvent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
@@ -49,6 +52,11 @@ class MainActivity : Activity() {
     private var relais: DringRelay? = null
     private var drainActif = false
     private val handler = Handler(Looper.getMainLooper())
+
+    // Transport Wi-Fi Direct (sans Internet ni box).
+    private var wifiDirect: WifiDirectTransport? = null
+    private var wifiEnAttente = false
+    private var nomPairEnAttente = ""
 
     // Thème actif (palette + mode), persistés dans les préférences.
     private val themes = listOf("Dring", "Signal", "Discord", "WhatsApp", "Telegram")
@@ -376,6 +384,98 @@ class MainActivity : Activity() {
         log("Recherche du bundle demandée pour " + raccourci(propre))
     }
 
+    // ---- Transport Wi-Fi Direct (sans Internet ni box) -----------------------
+
+    private fun permissionsWifiDirect(): List<String> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+
+    private fun demarrerWifiDirect(nom: String) {
+        if (engine == null) { log("Crée d'abord un moteur"); return }
+        val manquantes = permissionsWifiDirect().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (manquantes.isNotEmpty()) {
+            wifiEnAttente = true
+            nomPairEnAttente = nom
+            requestPermissions(manquantes.toTypedArray(), 7001)
+            return
+        }
+        brancherWifiDirect(nom)
+    }
+
+    private fun brancherWifiDirect(nom: String) {
+        if (wifiDirect == null) {
+            wifiDirect = WifiDirectTransport(
+                this,
+                { msg -> runOnUiThread { log("[Wi-Fi Direct] " + msg) } }
+            ) { hex -> recevoirWifiDirect(hex) }
+        }
+        wifiDirect?.nomSouhaite = nom
+        wifiDirect?.demarrer()
+    }
+
+    private fun arreterWifiDirect() {
+        wifiDirect?.arreter()
+        wifiDirect = null
+        log("[Wi-Fi Direct] Arrêté")
+    }
+
+    private fun envoyerWifiDirect(texte: String) {
+        val e = engine
+        if (e == null) { log("Crée d'abord un moteur"); return }
+        val d = dest
+        if (d == null) { log("Ajoute d'abord le bundle du pair"); return }
+        if (texte.isBlank()) { return }
+        val w = wifiDirect
+        if (w == null) { log("Démarre d'abord le Wi-Fi Direct"); return }
+        val enveloppe = e.sendTextHex(d, texte, maintenant())
+        w.envoyer(enveloppe)
+        sauverSnapshot()
+    }
+
+    /** Enveloppe arrivée par la socket Wi-Fi Direct (UI thread). */
+    private fun recevoirWifiDirect(hex: String) {
+        val e = engine ?: return
+        try {
+            e.receive(hex.unhex(), maintenant())
+            val msgs = e.pendingMessages(maintenant())
+            for (m in msgs) {
+                log("[Wi-Fi Direct] Reçu de " + raccourci(m.sender) + " : " + m.text)
+                e.acknowledge(m.id)
+            }
+            if (msgs.isNotEmpty()) sauverSnapshot()
+        } catch (err: Throwable) {
+            log("[Wi-Fi Direct] Enveloppe illisible : " + (err.message ?: err.javaClass.simpleName))
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        code: Int,
+        permissions: Array<out String>,
+        resultats: IntArray
+    ) {
+        super.onRequestPermissionsResult(code, permissions, resultats)
+        if (code == 7001 && wifiEnAttente) {
+            wifiEnAttente = false
+            if (resultats.isNotEmpty() && resultats[0] == PackageManager.PERMISSION_GRANTED) {
+                brancherWifiDirect(nomPairEnAttente)
+            } else {
+                log("[Wi-Fi Direct] Permission refusée : découverte impossible")
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        wifiDirect?.arreter()
+        wifiDirect = null
+        drainActif = false
+    }
+
     /** Couleur d'accent de la palette active (esprit du client web). */
     private fun accent(): Int = when (themeActif) {
         "Signal" -> 0xFF3A76F0.toInt()
@@ -532,6 +632,23 @@ class MainActivity : Activity() {
         colonne.addView(bouton("Arrêter P2P") { arreterP2p() })
         colonne.addView(bouton("Envoyer via P2P (destinataire = contact)") {
             envoyerP2p(champMessage.text.toString())
+        })
+
+        // Transport Wi-Fi Direct (sans Internet ni box) : découverte des
+        // pairs, socket TCP dans le groupe, enveloppes chiffrées une par ligne.
+        val titreWfd = TextView(this)
+        titreWfd.text = "Transport Wi-Fi Direct (sans Internet)"
+        titreWfd.textSize = 15f
+        titreWfd.setPadding(0, 24, 0, 8)
+        colonne.addView(titreWfd)
+        val champNomPair = champ("Nom du téléphone pair (vide = premier trouvé)")
+        colonne.addView(champNomPair)
+        colonne.addView(bouton("Démarrer Wi-Fi Direct (chercher & connecter)") {
+            demarrerWifiDirect(champNomPair.text.toString())
+        })
+        colonne.addView(bouton("Arrêter Wi-Fi Direct") { arreterWifiDirect() })
+        colonne.addView(bouton("Envoyer via Wi-Fi Direct (destinataire = contact)") {
+            envoyerWifiDirect(champMessage.text.toString())
         })
 
         // Transport relais (Internet) : WebSocket + Noise XX, enveloppes

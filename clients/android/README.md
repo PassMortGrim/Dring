@@ -62,3 +62,22 @@ de test sur deux téléphones :
 Les événements (pairs découverts, connexions, messages, rejets) sont
 drainés toutes les 500 ms. `ring` n'étant pas compilable pour iOS depuis
 Linux (xcrun requis), la feature reste hors des builds iOS.
+
+## Transport Wi-Fi Direct (sans Internet, sans box)
+
+`WifiDirectTransport.kt` branche le même moteur E2EE au Wi-Fi Direct
+(Android WifiP2pManager) : deux téléphones se connectent directement,
+sans box ni Internet. Procédure de test sur deux téléphones :
+
+1. « Démarrer Wi-Fi Direct » des deux côtés (permission « appareils à
+   proximité », ou localisation sous Android 12 et avant) ;
+2. les pairs découverts s'affichent dans le journal ; chaque téléphone
+   se connecte au premier pair trouvé (ou au nom saisi dans le champ) ;
+   accepte l'invitation si Android en affiche une ;
+3. le propriétaire du groupe écoute tcp/4002, l'autre s'y connecte ;
+4. « Envoyer via Wi-Fi Direct » : enveloppe X3DH + Double Ratchet,
+   une par ligne sur la socket ; la réception s'affiche dans le journal.
+
+La socket ne porte que des enveloppes opaques, chiffrées de bout en
+bout par le moteur (comme le relais ou le LAN) ; les clés restent
+locales.
