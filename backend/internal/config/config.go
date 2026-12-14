@@ -23,7 +23,12 @@ type Config struct {
 	// Secret partagé du pont Matrix (webhook d'entrée du pont) ;
 	// vide : le pont est désactivé côté serveur.
 	BridgeSecret string
-	LogLevel     string
+	// Fédération serveur-à-serveur (NATS) : "1" (défaut) si le broker est
+	// joignable, "0" pour forcer un relais autonome. FedRelayID : identité
+	// du relais dans la fédération (générée au démarrage si vide).
+	Federation      string
+	FedRelayID      string
+	LogLevel        string
 }
 
 func env(key, fallback string) string {
@@ -44,6 +49,8 @@ func Load() Config {
 		RelayStore:      env("DRING_RELAY_STORE", "postgres"),
 		RelayNoiseSecret: env("DRING_RELAY_NOISE_SECRET", ""),
 		BridgeSecret:     env("DRING_BRIDGE_SECRET", ""),
+		Federation:       env("DRING_FEDERATION", "1"),
+		FedRelayID:       env("DRING_FED_ID", ""),
 		LogLevel:        env("DRING_LOG_LEVEL", "info"),
 	}
 }

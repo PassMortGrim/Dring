@@ -46,10 +46,17 @@ func main() {
 	defer pool.Close()
 
 	// NATS est optionnel au démarrage : le serveur reste fonctionnel
-	// (boîtes aux lettres PostgreSQL) même sans broker.
-	if nc, err := nats.Connect(cfg.NatsURL, nats.Timeout(2*time.Second)); err == nil {
+	// (boîtes aux lettres PostgreSQL) même sans broker. Broker présent
+	// (et DRING_FEDERATION != 0) : la fédération serveur-à-serveur est
+	// armée — les enveloppes rejoignent le relais d'accueil du
+	// destinataire (cf. internal/relay/federation.go, docs/federation.md).
+	var bus relay.MessageBus
+	if cfg.Federation == "0" {
+		log.Info("fédération désactivée (DRING_FEDERATION=0)")
+	} else if nc, err := nats.Connect(cfg.NatsURL, nats.Timeout(2*time.Second)); err == nil {
 		defer nc.Close()
 		log.Info("nats connected", "url", cfg.NatsURL)
+		bus = relay.NewNatsBus(nc)
 	} else {
 		log.Warn("nats unavailable, running without broker queues", "err", err)
 	}
@@ -60,6 +67,25 @@ func main() {
 	if err != nil {
 		log.Error("relay store initialization failed", "err", err)
 		os.Exit(1)
+	}
+
+	// Fédération serveur-à-serveur : annonce d'hébergement (Fetch) et
+	// transfert des enveloppes au relais d'accueil du destinataire.
+	// fed == nil : relais autonome, comportement inchangé.
+	var fed *relay.Federation
+	if bus != nil {
+		id := cfg.FedRelayID
+		if id == "" {
+			id = relay.NewRelayID()
+		}
+		fed = relay.NewFederation(id, bus, log)
+		if err := fed.Start(); err != nil {
+			log.Warn("fédération inactive : abonnement NATS impossible", "err", err)
+			fed = nil
+		}
+	}
+	if fed != nil {
+		relayStore = relay.NewFedStore(relayStore, fed)
 	}
 
 	app := fiber.New(fiber.Config{
@@ -128,6 +154,9 @@ func main() {
 	log.Info("shutting down")
 	if err := app.Shutdown(); err != nil {
 		log.Warn("shutdown error", "err", err)
+	}
+	if fed != nil {
+		fed.Stop()
 	}
 }
 
