@@ -285,7 +285,8 @@ func TestFederationIgnoreSesPropresMessages(t *testing.T) {
 
 	// Sa propre diffusion n'est pas livrée non plus.
 	a.MarkLocal(x)
-	a.handleBroadcast(fedPayload("relais-a", fedEnv(9, x).ToBytes()))
+	envSelf := fedEnv(9, x)
+	a.handleBroadcast(fedPayload("relais-a", envSelf.ToBytes()))
 	if n := innerA.PendingFor(x); n != 0 {
 		t.Fatalf("sa propre diffusion doit être ignorée, %d en attente", n)
 	}
