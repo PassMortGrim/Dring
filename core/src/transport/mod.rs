@@ -4,6 +4,7 @@
 //! n'importe quel transport sans jamais être déchiffré en route :
 //!
 //! - `tcp`       : TCP direct vers un serveur auto-hébergé ou fédéré (Noise XX) ;
+- `quic`      : QUIC vers un serveur auto-hébergé (TLS 1.3 épinglable + Noise XX) ;
 //! - `tor`       : Tor via SOCKS5 (tor système ou arti), onion services v3 ;
 //! - `discovery` : découverte locale LAN par beacon UDP (mDNS à venir) ;
 //! - `mesh`      : fragmentation pour les réseaux maillés LoRa (Meshtastic).
@@ -14,6 +15,8 @@ pub mod channel;
 pub mod discovery;
 pub mod mesh;
 pub mod tcp;
+#[cfg(feature = "quic")]
+pub mod quic;
 pub mod tor;
 
 /// Transports disponibles, avec l'ordre de bascule automatique :

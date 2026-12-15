@@ -8,7 +8,7 @@
 //!    un topic gossip nommé `dring/v1/<fil>`. Le transport est aveugle :
 //!    il n'a ni clé, ni logique de ratchet.
 //! 2. L'intégration libp2p (feature `libp2p`, lourde, jamais par défaut ni
-//!    pour WASM/mobile) : un swarm TCP/Noise/Yamux avec gossipsub
+//!    pour WASM/mobile) : un swarm TCP+QUIC/Noise/Yamux avec gossipsub
 //!    signé (dédup intégrée par MessageId source+séquence), découverte
 //!    de pairs en LAN par mDNS avec dial automatique, DHT kademlia
 //!    (protocole /dring/kad/1.0.0), et identité dérivée de la clé
@@ -178,7 +178,7 @@ pub mod swarm {
         Keypair::ed25519_from_bytes(seed)
     }
 
-    /// Swarm TCP/Noise/Yamux + gossipsub + mDNS + kademlia (v2) : les
+    /// Swarm TCP+QUIC/Noise/Yamux + gossipsub + mDNS + kademlia (v2) : les
     /// pairs du LAN s'annoncent et sont dialés automatiquement, la DHT
     /// s'amorce sur les pairs connus.
     pub fn build_swarm(
@@ -192,6 +192,7 @@ pub mod swarm {
                 libp2p::yamux::Config::default,
             )
             .map_err(io::Error::other)?
+            .with_quic()
             .with_behaviour(|key| {
                 let config = libp2p::gossipsub::ConfigBuilder::default()
                     .heartbeat_interval(Duration::from_secs(1))

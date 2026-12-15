@@ -34,6 +34,11 @@ pqmls = ["dep:ml-kem"]
 # pqmls-mldsa : suite 2 du MLS PQ, signatures hybrides Ed25519 + ML-DSA
 # (les DEUX exigees sur KeyPackages, commits et messages, pas de repli).
 pqmls-mldsa = ["pqmls", "pqsig"]
+# quic : transport QUIC (RFC 9000, quinn) vers un serveur auto-hébergé :
+# un flux bidirectionnel porte un canal Noise (parité TCP), TLS 1.3 natif
+# avec certificat auto-signé épinglable. Lourd : jamais dans default,
+# jamais pour WASM.
+quic = ["dep:quinn", "dep:rustls", "dep:rcgen", "net"]
 
 [dependencies]
 aes-gcm = "0.10"
@@ -44,10 +49,13 @@ hkdf = "0.12"
 hmac = "0.12"
 libp2p = { version = "0.54", optional = true, features = [
     "tokio", "tcp", "noise", "yamux", "gossipsub", "macros", "mdns",
-    "kad",
+    "kad", "quic",
 ] }
 ml-dsa = { version = "0.1.2", optional = true, default-features = false, features = ["alloc", "zeroize"] }
 ml-kem = { version = "0.2.3", optional = true, features = ["zeroize", "deterministic"] }
+quinn = { version = "0.11", optional = true }
+rcgen = { version = "0.13", optional = true }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
 
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
