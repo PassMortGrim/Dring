@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn mls_rejects_unknown_group_frames() {
-        let (mut alice, mut bob, _carol) = linked();
+        let (alice, mut bob, _carol) = linked();
         // Un 0x23 pour un groupe inconnu est refuse net.
         // 0x23 : [tag][gid 32][epoch 8][seq 8][feuille 4] (53 octets min).
         let mut frame = vec![mls_group::APP_TAG];

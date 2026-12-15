@@ -66,12 +66,14 @@ pub async fn serve(
     tokio::spawn(async move {
         while let Some(connexion) = endpoint.accept().await {
             let tx = tx.clone();
+            let dh = dh_static.clone();
+            let id = identity.clone();
             tokio::spawn(async move {
                 let Ok(connexion) = connexion.await else { return };
                 // Un flux bidirectionnel = un canal client/pair (parité TCP).
                 while let Ok((send, recv)) = connexion.accept_bi().await {
-                    let dh = dh_static.clone();
-                    let id = identity.clone();
+                    let dh = dh.clone();
+                    let id = id.clone();
                     let tx = tx.clone();
                     tokio::spawn(async move {
                         let stream = BiStream { send, recv };
@@ -105,7 +107,7 @@ pub async fn dial(
         pin: pin.copied(),
         provider: provider.clone(),
     });
-    let rustls_client = rustls::ClientConfig::builder_with_provider(provider)
+    let rustls_client = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .map_err(|e| TransportError::Unavailable(format!("tls : {e}")))?
         .dangerous()
@@ -157,10 +159,14 @@ impl AsyncWrite for BiStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.send).poll_write(cx, buf)
+        match Pin::new(&mut self.send).poll_write(cx, buf) {
+            Poll::Ready(Ok(n)) => Poll::Ready(Ok(n)),
+            Poll::Ready(Err(e)) => Poll::Ready(Err(std::io::Error::other(e))),
+            Poll::Pending => Poll::Pending,
+        }
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         // Les écritures quinn sont poussées dès poll_write : rien à faire.
         Poll::Ready(Ok(()))
     }
