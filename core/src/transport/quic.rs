@@ -102,6 +102,11 @@ pub async fn dial(
     dh_static: &keys::DhKeyPair,
     identity: &keys::IdentityKeyPair,
 ) -> Result<NoiseChannel<BiStream>, TransportError> {
+    // ring volontaire (légèreté, WASM-amical). La dépréciation signale
+    // l'absence d'échange de clés post-quantique dans TLS 1.3 : assumé, la
+    // confidentialité repose sur le canal Noise/MLS par-dessus QUIC ; TLS
+    // n'ouvre que le tunnel, jamais le contenu.
+    #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let verifier = Arc::new(Verificateur {
         pin: pin.copied(),
@@ -277,11 +282,18 @@ mod tests {
         let client_dh = keys::DhKeyPair::generate();
         let client_id = keys::IdentityKeyPair::generate();
         let client_pub = client_id.public_bytes();
+        // QUIC : la connexion se ferme dès que le client libère son dernier
+        // handle, sans drainer les flux en attente (TCP laisse passer les
+        // données déjà écrites avant le FIN, QUIC non). Le client garde donc
+        // son canal ouvert tant que le serveur n'a pas lu le message.
+        let (envoye, recu) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
             let mut ch = dial(&addr.to_string(), None, &client_dh, &client_id)
                 .await
                 .unwrap();
             ch.send(b"hello dring").await.unwrap();
+            let _ = envoye.send(());
+            let _ = recu.await;
         });
 
         let mut canal_serveur = tokio::time::timeout(Duration::from_secs(5), rx.recv())
