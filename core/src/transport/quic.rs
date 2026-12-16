@@ -285,15 +285,16 @@ mod tests {
         // QUIC : la connexion se ferme dès que le client libère son dernier
         // handle, sans drainer les flux en attente (TCP laisse passer les
         // données déjà écrites avant le FIN, QUIC non). Le client garde donc
-        // son canal ouvert tant que le serveur n'a pas lu le message.
-        let (envoye, recu) = tokio::sync::oneshot::channel::<()>();
+        // son canal ouvert tant que le serveur n'a pas lu le message : le
+        // récepteur vit dans la tâche cliente, l'émetteur reste dans le test
+        // (async move capturait les deux, le garde-fou se résolvait aussitôt).
+        let (libere, garde) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
             let mut ch = dial(&addr.to_string(), None, &client_dh, &client_id)
                 .await
                 .unwrap();
             ch.send(b"hello dring").await.unwrap();
-            let _ = envoye.send(());
-            let _ = recu.await;
+            let _ = garde.await;
         });
 
         let mut canal_serveur = tokio::time::timeout(Duration::from_secs(5), rx.recv())
@@ -307,6 +308,7 @@ mod tests {
             .expect("timeout")
             .expect("message");
         assert_eq!(message, b"hello dring");
+        drop(libere); // le serveur a lu : le client peut fermer
     }
 
     #[tokio::test]
