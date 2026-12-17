@@ -123,6 +123,20 @@ func main() {
 	}
 	relay.Register(app, log, relayStore, relayNoise)
 
+	// Relais QUIC (optionnel) : le même protocole 0x10-0x12 sous Noise sur
+	// des flux QUIC (établissement rapide, migration de connexion). Le
+	// certificat auto-signé ne fait qu'ouvrir le tunnel : empreinte
+	// SHA-256 journalisée pour l'épinglage côté client. DRING_QUIC_ADDR
+	// vide : désactivé, le WebSocket reste la voie par défaut.
+	if cfg.QuicAddr != "" {
+		quicRelay, err := relay.StartQUIC(log, relayStore, relayNoise, cfg.QuicAddr)
+		if err != nil {
+			log.Error("quic relay startup failed", "err", err)
+			os.Exit(1)
+		}
+		defer quicRelay.Close()
+	}
+
 	// Pont Matrix (v0, non chiffré côté Matrix) : boîte à messages dédiée
 	// pour les entrées du pont, auth par secret partagé, purge au TTL.
 	// DRING_BRIDGE_SECRET vide : pont désactivé (aucune route déposée).

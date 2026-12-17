@@ -20,6 +20,9 @@ type Config struct {
 	// Clé statique Noise X25519 du relais (hex 64). Persistée, elle permet
 	// l'épinglage côté client ; vide = clé éphémère par démarrage.
 	RelayNoiseSecret string
+	// Relais QUIC : adresse d'écoute (ex. ":8443"). Vide : désactivé,
+	// le transport WebSocket reste la voie par défaut.
+	QuicAddr string
 	// Secret partagé du pont Matrix (webhook d'entrée du pont) ;
 	// vide : le pont est désactivé côté serveur.
 	BridgeSecret string
@@ -48,6 +51,7 @@ func Load() Config {
 		MaxEnvelopeSize: 256 * 1024,
 		RelayStore:      env("DRING_RELAY_STORE", "postgres"),
 		RelayNoiseSecret: env("DRING_RELAY_NOISE_SECRET", ""),
+		QuicAddr:         env("DRING_QUIC_ADDR", ""),
 		BridgeSecret:     env("DRING_BRIDGE_SECRET", ""),
 		Federation:       env("DRING_FEDERATION", "1"),
 		FedRelayID:       env("DRING_FED_ID", ""),

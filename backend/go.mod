@@ -8,4 +8,5 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.6.0
 	github.com/nats-io/nats.go v1.34.0
+	github.com/quic-go/quic-go v0.48.2
 )
