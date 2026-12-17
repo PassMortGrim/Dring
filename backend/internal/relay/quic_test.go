@@ -119,7 +119,8 @@ func TestQUICRelaisAllerRetour(t *testing.T) {
 	s := ouvrirSessionQuic(t, relais)
 
 	// Put d'une enveloppe pour le destinataire 7 : ack accepté.
-	ack := s.echange(t, putMessage(testEnvelope(1, 7, 0, 2000)))
+	// (ExpiresAt au 1/1/2100 : handleFetch ne livre que le non-expiré.)
+	ack := s.echange(t, putMessage(testEnvelope(1, 7, 0, 4102444800)))
 	if len(ack) != 1 || ack[0] != 0x01 {
 		t.Fatalf("ack inattendu : %x", ack)
 	}
