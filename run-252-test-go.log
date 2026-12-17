@@ -1,0 +1,21 @@
+?   	github.com/PassMortGrim/Dring/backend/cmd/dring-matrix-bridge	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/cmd/server	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/auth	[no test files]
+ok  	github.com/PassMortGrim/Dring/backend/internal/bridge	0.095s
+?   	github.com/PassMortGrim/Dring/backend/internal/call	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/config	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/media	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/message	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/moderation	[no test files]
+ok  	github.com/PassMortGrim/Dring/backend/internal/bridge/matrix	0.010s
+?   	github.com/PassMortGrim/Dring/backend/internal/notification	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/internal/purge	[no test files]
+ok  	github.com/PassMortGrim/Dring/backend/internal/noise	0.004s
+?   	github.com/PassMortGrim/Dring/backend/pkg/httputil	[no test files]
+?   	github.com/PassMortGrim/Dring/backend/pkg/logger	[no test files]
+2026/12/17 03:05:50 failed to sufficiently increase receive buffer size (was: 1024 kiB, wanted: 7168 kiB, got: 2048 kiB). See https://github.com/quic-go/quic-go/wiki/UDP-Buffer-Sizes for details.
+--- FAIL: TestQUICRelaisAllerRetour (0.00s)
+    quic_test.go:122: réponse : EOF
+FAIL
+FAIL	github.com/PassMortGrim/Dring/backend/internal/relay	0.033s
+FAIL
