@@ -80,9 +80,8 @@ func StartQUIC(log *slog.Logger, store Store, noiseStatic []byte, addr string) (
 	if err != nil {
 		return nil, err
 	}
-	var empreinte [32]byte
-	copy(empreinte[:], cert.Certificate[0])
-	fingerprint := sha256.Sum256(empreinte[:32]) // empreinte du DER du certificat
+	// Empreinte SHA-256 du DER complet du certificat (épinglage client).
+	fingerprint := sha256.Sum256(cert.Certificate[0])
 	log.Info("relais QUIC en écoute",
 		"addr", listener.Addr().String(),
 		"fingerprint", hex.EncodeToString(fingerprint[:]))
@@ -182,29 +181,25 @@ func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []by
 			identityChecked = true
 			continue
 		}
-		var resp []byte
+		var clair []byte
 		if len(plaintext) > 0 && (plaintext[0] == FrameBundlePut || plaintext[0] == FrameBundleGet) {
 			// Annuaire de bundles : traité avant le protocole d'enveloppes.
-			resp, ok := HandleBundle(bundlesQuic, plaintext)
+			reponse, ok := HandleBundle(bundlesQuic, plaintext)
 			if !ok {
 				return
 			}
-			out, err := noiseSend.EncryptWithAd(nil, resp)
-			if err != nil {
-				return
-			}
-			resp = out
+			clair = reponse
 		} else {
-			rep, ok := HandleMessage(store, plaintext, uint64(time.Now().Unix()))
+			reponse, ok := HandleMessage(store, plaintext, uint64(time.Now().Unix()))
 			if !ok {
 				// Message invalide : le relais coupe le flux, comme en WS.
 				return
 			}
-			out, err := noiseSend.EncryptWithAd(nil, rep)
-			if err != nil {
-				return
-			}
-			resp = out
+			clair = reponse
+		}
+		resp, err := noiseSend.EncryptWithAd(nil, clair)
+		if err != nil {
+			return
 		}
 		if err := frameWrite(flux, resp); err != nil {
 			return
