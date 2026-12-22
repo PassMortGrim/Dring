@@ -32,9 +32,10 @@ type sessionQuic struct {
 func ouvrirSessionQuic(t *testing.T, relais *QUICRelay) *sessionQuic {
 	t.Helper()
 	tlsConf := &tls.Config{InsecureSkipVerify: true, NextProtos: []string{ALPNQuic}}
-	ctx, annul := context.WithTimeout(context.Background(), 5*time.Second)
-	defer annul()
-	conn, err := quic.DialAddr(ctx, relais.Addr.String(), tlsConf, nil)
+	// Contexte du dial : Background, PAS un contexte annulé au retour de
+	// la fonction (quic-go ferme la connexion à l'annulation du contexte
+	// du dial : le defer coupait la connexion avant le Put du test).
+	conn, err := quic.DialAddr(context.Background(), relais.Addr.String(), tlsConf, nil)
 	if err != nil {
 		t.Fatalf("dial QUIC : %v", err)
 	}
@@ -156,9 +157,10 @@ func TestQUICRefuseHorsNoise(t *testing.T) {
 	defer relais.Close()
 
 	tlsConf := &tls.Config{InsecureSkipVerify: true, NextProtos: []string{ALPNQuic}}
-	ctx, annul := context.WithTimeout(context.Background(), 5*time.Second)
-	defer annul()
-	conn, err := quic.DialAddr(ctx, relais.Addr.String(), tlsConf, nil)
+	// Contexte du dial : Background, PAS un contexte annulé au retour de
+	// la fonction (quic-go ferme la connexion à l'annulation du contexte
+	// du dial : le defer coupait la connexion avant le Put du test).
+	conn, err := quic.DialAddr(context.Background(), relais.Addr.String(), tlsConf, nil)
 	if err != nil {
 		t.Fatalf("dial QUIC : %v", err)
 	}
