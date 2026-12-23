@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/binary"
-	"io"
 	"log/slog"
 	"os"
 	"testing"
