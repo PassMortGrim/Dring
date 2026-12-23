@@ -115,9 +115,18 @@ func accepter(listener *quic.Listener, log *slog.Logger, store Store, noiseStati
 }
 
 // gererFlux : machine à états d'une session sur un flux, miroir exact du
-// handler WebSocket (mêmes étapes, cadrage u32 BE en plus).
+// handler WebSocket (mêmes étapes, cadrage u32 BE en plus). Chaque
+// fermeture hors fin de session est journalisée avec sa raison : la
+// Journalisation est en Debug (silencieuse en prod, visible en test).
 func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []byte) {
 	defer flux.Close()
+	fermer := func(raison string, err error) {
+		if err != nil {
+			log.Debug("relais quic : flux fermé", "raison", raison, "err", err)
+			return
+		}
+		log.Debug("relais quic : flux fermé", "raison", raison)
+	}
 	var (
 		hs              *noise.HandshakeState
 		noiseSend       *noise.CipherState
@@ -127,12 +136,14 @@ func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []by
 	for {
 		msg, err := frameRead(flux)
 		if err != nil {
+			fermer("lecture trame", err)
 			return
 		}
+		log.Debug("relais quic : trame reçue", "octets", len(msg))
 		if hs == nil {
 			// Premier message : [0x20][msg1 -> e]. Sinon : refusé.
 			if len(msg) == 0 || msg[0] != FrameNoise {
-				log.Debug("relais quic : premier message hors Noise, flux fermé")
+				fermer("premier message hors Noise", nil)
 				return
 			}
 			if len(noiseStatic) == 32 {
@@ -141,16 +152,20 @@ func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []by
 				hs, err = noise.NewResponder()
 			}
 			if err != nil {
+				fermer("répondeur Noise", err)
 				return
 			}
 			if _, err := hs.ReadMessage(msg[1:]); err != nil {
+				fermer("lecture msg1", err)
 				return
 			}
 			reply, err := hs.WriteMessage(nil)
 			if err != nil {
+				fermer("écriture msg2", err)
 				return
 			}
 			if err := frameWrite(flux, reply); err != nil {
+				fermer("envoi msg2", err)
 				return
 			}
 			continue
@@ -158,6 +173,7 @@ func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []by
 		if noiseSend == nil {
 			// -> s, se : dernier message du handshake.
 			if _, err := hs.ReadMessage(msg); err != nil {
+				fermer("lecture msg3", err)
 				return
 			}
 			noiseSend, noiseRecv = hs.Split()
@@ -165,18 +181,21 @@ func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []by
 		}
 		plaintext, err := noiseRecv.DecryptWithAd(nil, msg)
 		if err != nil {
+			fermer("déchiffrement", err)
 			return
 		}
 		if !identityChecked {
 			// Première charge déchiffrée : pub Ed25519 || signature de la
 			// clé Noise statique du client (liaison vérifiée, cf. WS).
 			if len(plaintext) != identityMsgLen {
+				fermer("liaison d'identité : longueur", nil)
 				return
 			}
 			var signature [ed25519.SignatureSize]byte
 			copy(signature[:], plaintext[32:])
 			if !ed25519.Verify(ed25519.PublicKey(plaintext[:32]), hs.RemoteStatic(), signature[:]) {
-				return // liaison invalide : MITM ou falsification
+				fermer("liaison d'identité : signature invalide", nil)
+				return
 			}
 			identityChecked = true
 			continue
@@ -186,6 +205,7 @@ func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []by
 			// Annuaire de bundles : traité avant le protocole d'enveloppes.
 			reponse, ok := HandleBundle(bundlesQuic, plaintext)
 			if !ok {
+				fermer("bundle invalide", nil)
 				return
 			}
 			clair = reponse
@@ -193,15 +213,18 @@ func gererFlux(flux quic.Stream, log *slog.Logger, store Store, noiseStatic []by
 			reponse, ok := HandleMessage(store, plaintext, uint64(time.Now().Unix()))
 			if !ok {
 				// Message invalide : le relais coupe le flux, comme en WS.
+				fermer("message protocole invalide", nil)
 				return
 			}
 			clair = reponse
 		}
 		resp, err := noiseSend.EncryptWithAd(nil, clair)
 		if err != nil {
+			fermer("chiffrement réponse", err)
 			return
 		}
 		if err := frameWrite(flux, resp); err != nil {
+			fermer("envoi réponse", err)
 			return
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"io"
 	"log/slog"
+	"os"
 	"testing"
 	"time"
 
@@ -16,8 +17,10 @@ import (
 	"github.com/PassMortGrim/Dring/backend/internal/noise"
 )
 
-func loggerSilencieux() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+// loggerDiagnostic : tout sur stderr (niveau Debug) : les raisons de
+// fermeture du flux QUIC côté serveur sont visibles dans le log CI.
+func loggerDiagnostic() *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
 // sessionQuic : client Noise complet sur un flux QUIC du relais, même
@@ -112,7 +115,7 @@ func (s *sessionQuic) echange(t *testing.T, msg []byte) []byte {
 }
 
 func TestQUICRelaisAllerRetour(t *testing.T) {
-	relais, err := StartQUIC(loggerSilencieux(), NewForwarder(QuotaParDefaut), nil, "127.0.0.1:0")
+	relais, err := StartQUIC(loggerDiagnostic(), NewForwarder(QuotaParDefaut), nil, "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("démarrage QUIC : %v", err)
 	}
@@ -150,7 +153,7 @@ func TestQUICRelaisAllerRetour(t *testing.T) {
 }
 
 func TestQUICRefuseHorsNoise(t *testing.T) {
-	relais, err := StartQUIC(loggerSilencieux(), NewForwarder(QuotaParDefaut), nil, "127.0.0.1:0")
+	relais, err := StartQUIC(loggerDiagnostic(), NewForwarder(QuotaParDefaut), nil, "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("démarrage QUIC : %v", err)
 	}
@@ -182,7 +185,7 @@ func TestQUICRefuseHorsNoise(t *testing.T) {
 }
 
 func TestQUICEmpreinteNonVide(t *testing.T) {
-	relais, err := StartQUIC(loggerSilencieux(), NewForwarder(QuotaParDefaut), nil, "127.0.0.1:0")
+	relais, err := StartQUIC(loggerDiagnostic(), NewForwarder(QuotaParDefaut), nil, "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("démarrage QUIC : %v", err)
 	}
