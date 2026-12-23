@@ -99,7 +99,14 @@ func ouvrirSessionQuic(t *testing.T, relais *QUICRelay) *sessionQuic {
 
 func (s *sessionQuic) echange(t *testing.T, msg []byte) []byte {
 	t.Helper()
-	if err := frameWrite(s.stream, msg); err != nil {
+	// Le message part CHIFFRÉ (le serveur ne reçoit que du Noise, comme
+	// sur WebSocket : le mode clair y est réservé aux connexions sans
+	// handshake, jamais en cours de session).
+	chiffre, err := s.send.EncryptWithAd(nil, msg)
+	if err != nil {
+		t.Fatalf("chiffrement : %v", err)
+	}
+	if err := frameWrite(s.stream, chiffre); err != nil {
 		t.Fatalf("envoi : %v", err)
 	}
 	resp, err := frameRead(s.stream)
