@@ -384,7 +384,7 @@ jobs:
         run: |
           set -o pipefail
           set +e
-          cargo test --manifest-path core/android/Cargo.toml --features p2p,relay 2>&1 | tee /tmp/test-android.log
+          cargo test --manifest-path core/android/Cargo.toml --features p2p,relay,relay-quic 2>&1 | tee /tmp/test-android.log
           code=$?
           echo "::notice::android_bytes=$(wc -c < /tmp/test-android.log) code=$code"
           if [ $code -ne 0 ]; then
@@ -436,7 +436,7 @@ jobs:
         run: |
           set -o pipefail
           set +e
-          cargo build --manifest-path core/android/Cargo.toml --features p2p,relay --lib 2>&1 | tee /tmp/build-android.log
+          cargo build --manifest-path core/android/Cargo.toml --features p2p,relay,relay-quic --lib 2>&1 | tee /tmp/build-android.log
           build=$?
           if [ $build -ne 0 ]; then
             echo "::error::build cdylib échoué (code $build)"
@@ -509,7 +509,7 @@ jobs:
           set -o pipefail
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cd core
-          cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib --features p2p,relay 2>&1 | tee /tmp/ndk-apk.log
+          cargo ndk -t aarch64-linux-android -o ../clients/android/app/src/main/jniLibs build --release --manifest-path android/Cargo.toml --lib --features p2p,relay,relay-quic 2>&1 | tee /tmp/ndk-apk.log
       - name: Diagnostics (cargo-ndk)
         if: failure()
         env:

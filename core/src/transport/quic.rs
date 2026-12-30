@@ -13,6 +13,9 @@
 //! authentifié reste alors le garde-fou (un intermédiaire ne peut pas
 //! lire, seulement relayer à son insu).
 //!
+//! ALPN `dring` : annoncé par le client et exigé par le serveur (quic-go
+//! rejette toute connexion dont l'ALPN ne correspond pas).
+//!
 //! Feature `quic` (quinn + rustls) : jamais dans default, jamais pour
 //! WASM ; la pile P2P libp2p active QUIC séparément (feature libp2p).
 
@@ -53,8 +56,22 @@ pub async fn serve(
         .map_err(|e| TransportError::Unavailable(format!("certificat : {e}")))?;
     let cert_der = genere.cert.der().clone();
     let cle = PrivatePkcs8KeyDer::from(genere.key_pair.serialize_der());
-    let config = quinn::ServerConfig::with_single_cert(vec![cert_der.clone()], cle.into())
+    // TLS 1.3 (rustls, provider explicite) avec ALPN "dring" exigé :
+    // quic-go refuse toute connexion dont l'ALPN ne correspond pas, le
+    // client Rust l'annonce aussi (dial / dial_stream).
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let mut tls = rustls::ServerConfig::builder_with_provider(provider.into())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| TransportError::Unavailable(format!("tls : {e}")))?
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der.clone()], cle.into())
         .map_err(|e| TransportError::Unavailable(format!("tls : {e}")))?;
+    tls.alpn_protocols = vec![b"dring".to_vec()];
+    let config = quinn::ServerConfig::with_crypto(Arc::new(
+        quinn::crypto::rustls::QuicServerConfig::try_from(Arc::new(tls))
+            .map_err(|e| TransportError::Unavailable(format!("tls : {e}")))?,
+    ));
     let cible: SocketAddr = addr
         .parse()
         .map_err(|e| TransportError::Unavailable(format!("adresse : {e}")))?;
@@ -93,15 +110,11 @@ pub async fn serve(
     })
 }
 
-/// Ouvre un canal chiffré (Noise) vers un serveur QUIC. pin : empreinte
-/// SHA-256 attendue du certificat (épinglage) ; aucune : certificat accepté,
-/// le canal Noise reste l'authentification décisive.
-pub async fn dial(
-    addr: &str,
-    pin: Option<&[u8; 32]>,
-    dh_static: &keys::DhKeyPair,
-    identity: &keys::IdentityKeyPair,
-) -> Result<NoiseChannel<BiStream>, TransportError> {
+/// Ouvre un flux QUIC brut (TLS 1.3, ALPN `dring`, épinglage du
+/// certificat) sans canal Noise : pour les hôtes qui pilotent leur
+/// propre protocole au-dessus du flux (binding Android vers le listener
+/// relais Go). dial() superpose ensuite le canal Noise standard.
+pub async fn dial_stream(addr: &str, pin: Option<&[u8; 32]>) -> Result<BiStream, TransportError> {
     // ring volontaire (légèreté, WASM-amical). La dépréciation signale
     // l'absence d'échange de clés post-quantique dans TLS 1.3 : assumé, la
     // confidentialité repose sur le canal Noise/MLS par-dessus QUIC ; TLS
@@ -112,12 +125,13 @@ pub async fn dial(
         pin: pin.copied(),
         provider: provider.clone(),
     });
-    let rustls_client = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+    let mut rustls_client = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .map_err(|e| TransportError::Unavailable(format!("tls : {e}")))?
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
+    rustls_client.alpn_protocols = vec![b"dring".to_vec()];
     let quinn_client = quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(rustls_client)
             .map_err(|e| TransportError::Unavailable(format!("tls : {e}")))?,
@@ -137,7 +151,19 @@ pub async fn dial(
         .open_bi()
         .await
         .map_err(|e| TransportError::Unavailable(format!("flux : {e}")))?;
-    let stream = BiStream { send, recv };
+    Ok(BiStream { send, recv })
+}
+
+/// Ouvre un canal chiffré (Noise) vers un serveur QUIC. pin : empreinte
+/// SHA-256 attendue du certificat (épinglage) ; aucune : certificat accepté,
+/// le canal Noise reste l'authentification décisive.
+pub async fn dial(
+    addr: &str,
+    pin: Option<&[u8; 32]>,
+    dh_static: &keys::DhKeyPair,
+    identity: &keys::IdentityKeyPair,
+) -> Result<NoiseChannel<BiStream>, TransportError> {
+    let stream = dial_stream(addr, pin).await?;
     channel::connect_channel(stream, dh_static, identity).await
 }
 

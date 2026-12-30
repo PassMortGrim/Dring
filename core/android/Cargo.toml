@@ -24,6 +24,10 @@ p2p = ["dring-core/libp2p", "dep:libp2p", "dep:tokio", "dep:futures", "dep:sha2"
 # Canal relais (WebSocket TLS + Noise XX via dring-core) : Android
 # uniquement, jamais iOS (rustls tire ring, cf. feature p2p).
 relay = ["dep:tokio-tungstenite", "dep:tokio", "dep:futures"]
+# Canal relais QUIC (dring-core/quic : quinn + rustls, même protocole
+# Noise XX, certificat auto-signé du serveur épinglé obligatoirement) :
+# Android uniquement, jamais iOS (rustls tire ring, cf. feature p2p).
+relay-quic = ["dring-core/quic", "dep:tokio"]
 
 [dependencies]
 dring-core = { path = "..", default-features = false, features = ["noise", "pq", "pqsig"] }
@@ -36,5 +40,5 @@ serde_json = "1"
 tokio-tungstenite = { version = "0.24", optional = true, features = ["rustls-tls-webpki-roots"] }
 sha2 = { version = "0.10", optional = true }
 thiserror = "1"
-tokio = { version = "1", optional = true, features = ["rt", "rt-multi-thread", "sync", "time", "net"] }
+tokio = { version = "1", optional = true, features = ["rt", "rt-multi-thread", "sync", "time", "net", "io-util"] }
 uniffi = { version = "0.28", features = ["cli"] }

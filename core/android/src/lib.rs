@@ -20,6 +20,15 @@ pub mod p2p;
 #[cfg(feature = "relay")]
 pub mod relay;
 
+/// Protocole relais partagé par les transports WebSocket (relay.rs) et
+/// QUIC (relay_quic.rs) : trames, événements et parsers.
+#[cfg(any(feature = "relay", feature = "relay-quic"))]
+pub mod relay_proto;
+
+/// Canal relais QUIC (TLS 1.3 épinglé + Noise XX).
+#[cfg(feature = "relay-quic")]
+pub mod relay_quic;
+
 use std::sync::Mutex;
 
 use dring_core::crypto::prekeys;
