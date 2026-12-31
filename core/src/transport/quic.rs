@@ -92,8 +92,9 @@ pub async fn serve(
                     let dh = dh.clone();
                     let id = id.clone();
                     let tx = tx.clone();
+                    let flux_connexion = connexion.clone();
                     tokio::spawn(async move {
-                        let stream = BiStream { connexion: connexion.clone(), send, recv };
+                        let stream = BiStream { connexion: flux_connexion, send, recv };
                         if let Ok(ch) = channel::accept_channel(stream, &dh, &id).await {
                             let _ = tx.send(ch).await;
                         }
