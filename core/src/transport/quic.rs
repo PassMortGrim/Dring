@@ -93,7 +93,7 @@ pub async fn serve(
                     let id = id.clone();
                     let tx = tx.clone();
                     tokio::spawn(async move {
-                        let stream = BiStream { send, recv };
+                        let stream = BiStream { connexion: connexion.clone(), send, recv };
                         if let Ok(ch) = channel::accept_channel(stream, &dh, &id).await {
                             let _ = tx.send(ch).await;
                         }
@@ -151,7 +151,7 @@ pub async fn dial_stream(addr: &str, pin: Option<&[u8; 32]>) -> Result<BiStream,
         .open_bi()
         .await
         .map_err(|e| TransportError::Unavailable(format!("flux : {e}")))?;
-    Ok(BiStream { send, recv })
+    Ok(BiStream { connexion, send, recv })
 }
 
 /// Ouvre un canal chiffré (Noise) vers un serveur QUIC. pin : empreinte
@@ -169,7 +169,12 @@ pub async fn dial(
 
 /// Flux bidirectionnel QUIC vu comme un seul flux tokio (AsyncRead +
 /// AsyncWrite), pour porter NoiseChannel comme sur une socket TCP.
+/// La connexion QUIC est détenue par le flux : il reste ouvert tant que
+/// le canal vit, même une fois le dial_stream() qui l'a ouvert terminé
+/// (QUIC ferme la connexion dès que son dernier handle est libéré, sans
+/// drainer les données en attente ; le drop du flux ferme la connexion).
 pub struct BiStream {
+    connexion: quinn::Connection,
     send: quinn::SendStream,
     recv: quinn::RecvStream,
 }

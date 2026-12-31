@@ -33,9 +33,9 @@ pub(crate) const RELAY_FETCH: u8 = 0x11;
 /// Réponse du relais : enveloppes livrées.
 pub(crate) const RELAY_DELIVER: u8 = 0x12;
 /// Annuaire de bundles : dépôt (0x13) et lecture (0x14), réponse 0x15.
-pub(crate) const FrameBundlePut: u8 = 0x13;
-pub(crate) const FrameBundleGet: u8 = 0x14;
-pub(crate) const FrameBundle: u8 = 0x15;
+pub(crate) const FRAME_BUNDLE_PUT: u8 = 0x13;
+pub(crate) const FRAME_BUNDLE_GET: u8 = 0x14;
+pub(crate) const FRAME_BUNDLE: u8 = 0x15;
 
 /// Période entre deux tours de pompe (pousser les dues + fetch).
 pub(crate) const PUMP_PERIOD: Duration = Duration::from_secs(2);
@@ -149,7 +149,7 @@ pub(crate) fn parser_deliver(resp: &[u8]) -> Result<Vec<Vec<u8>>> {
 /// BUNDLE_PUT : [0x13][identité 32][longueur u32 BE][bundle JSON].
 pub(crate) fn msg_bundle_put(identity: &[u8; 32], bundle: &[u8]) -> Vec<u8> {
     let mut msg = Vec::with_capacity(37 + bundle.len());
-    msg.push(FrameBundlePut);
+    msg.push(FRAME_BUNDLE_PUT);
     msg.extend_from_slice(identity);
     msg.extend_from_slice(&(bundle.len() as u32).to_be_bytes());
     msg.extend_from_slice(bundle);
@@ -159,14 +159,14 @@ pub(crate) fn msg_bundle_put(identity: &[u8; 32], bundle: &[u8]) -> Vec<u8> {
 /// BUNDLE_GET : [0x14][identité 32].
 pub(crate) fn msg_bundle_get(identity: &[u8; 32]) -> Vec<u8> {
     let mut msg = Vec::with_capacity(33);
-    msg.push(FrameBundleGet);
+    msg.push(FRAME_BUNDLE_GET);
     msg.extend_from_slice(identity);
     msg
 }
 
 /// BUNDLE : [0x15][longueur u32 BE][bundle JSON] (longueur 0 = inconnu).
 pub(crate) fn parser_bundle(resp: &[u8]) -> Result<Option<String>> {
-    if resp.len() < 5 || resp[0] != FrameBundle {
+    if resp.len() < 5 || resp[0] != FRAME_BUNDLE {
         return Err(DringError::Invalid("réponse annuaire invalide".into()));
     }
     let len = u32::from_be_bytes([resp[1], resp[2], resp[3], resp[4]]) as usize;
@@ -235,19 +235,19 @@ mod tests {
         let identity = [9u8; 32];
         // PUT : [0x13][identité][longueur][bundle].
         let put = msg_bundle_put(&identity, b"{\"identity\":\"09\"}");
-        assert_eq!(put[0], FrameBundlePut);
+        assert_eq!(put[0], FRAME_BUNDLE_PUT);
         assert_eq!(&put[1..33], &identity[..]);
         let len = u32::from_be_bytes([put[33], put[34], put[35], put[36]]);
         assert_eq!(len as usize, put.len() - 37);
         // GET : [0x14][identité].
         let get = msg_bundle_get(&identity);
         assert_eq!(get.len(), 33);
-        assert_eq!(get[0], FrameBundleGet);
+        assert_eq!(get[0], FRAME_BUNDLE_GET);
         // Réponse : bundle JSON lu ; longueur 0 = identité inconnue.
-        let resp = [FrameBundle, 0, 0, 0, 0];
+        let resp = [FRAME_BUNDLE, 0, 0, 0, 0];
         assert_eq!(parser_bundle(&resp).expect("réponse valide"), None);
         let body = b"{\"identity\":\"09\"}".to_vec();
-        let mut frame = vec![FrameBundle];
+        let mut frame = vec![FRAME_BUNDLE];
         frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
         frame.extend_from_slice(&body);
         assert_eq!(

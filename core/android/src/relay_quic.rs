@@ -528,7 +528,8 @@ mod tests {
     /// Simulateur du listener QUIC Go (backend/internal/relay/quic.go +
     /// handler.go) : Noise XX répondeur, contrôle de la taille de la
     /// liaison d'identité, stockage PUT 0x10, livraison FETCH 0x11.
-    /// `boite` : enveloppes déjà en attente pour ce client.
+    /// `boite` : enveloppes déjà en attente pour ce client ; la
+    /// fonction renvoie les enveloppes PUT reçues pendant la session.
     async fn serveur_go_simule<S>(
         flux: &mut S,
         boite: Vec<Vec<u8>>,
@@ -562,7 +563,7 @@ mod tests {
             .decrypt(&charge)
             .map_err(|e| DringError::Invalid(format!("noise : {e}")))?;
         assert_eq!(liaison.len(), 96);
-        let mut stockees: Vec<Vec<u8>> = boite;
+        let mut stockees: Vec<Vec<u8>> = Vec::new();
         loop {
             let req = session
                 .decrypt(&lire_trame(flux).await?)
@@ -575,9 +576,11 @@ mod tests {
                     ecrire_trame(flux, &ack).await?;
                 }
                 RELAY_FETCH => {
+                    // La boîte du client (ce qui y attendait déjà), pas
+                    // les PUT de la session (destinés à d'autres boîtes).
                     let mut resp = vec![RELAY_DELIVER];
-                    resp.extend_from_slice(&(stockees.len() as u32).to_be_bytes());
-                    for env in &stockees {
+                    resp.extend_from_slice(&(boite.len() as u32).to_be_bytes());
+                    for env in &boite {
                         resp.extend_from_slice(&(env.len() as u32).to_be_bytes());
                         resp.extend_from_slice(env);
                     }
@@ -597,14 +600,18 @@ mod tests {
     #[tokio::test]
     async fn pompe_sur_listener_quic_simule() {
         let (alice, bob) = engine_pair();
+        // Horodatages réels et cohérents : les enveloppes portent une
+        // date d'expiration, une émission à t=1000 relue à l'heure
+        // courante serait jetée comme expirée (transmissions_due vide).
+        let t = maintenant();
         // Bob a écrit à Alice : son enveloppe attend dans la boîte du relais.
-        bob.send(alice.identity(), "coucou alice".into(), 1000).unwrap();
-        let boite = bob.transmissions_due(1000);
+        bob.send(alice.identity(), "coucou alice".into(), t).unwrap();
+        let boite = bob.transmissions_due(t);
         assert_eq!(boite.len(), 1);
         // Alice a aussi un message à déposer.
-        alice.send(bob.identity(), "salut bob".into(), 1000).unwrap();
+        alice.send(bob.identity(), "salut bob".into(), t).unwrap();
 
-        let (mut cote_client, mut cote_serveur) = tokio::io::duplex(256 * 1024);
+        let (cote_client, mut cote_serveur) = tokio::io::duplex(256 * 1024);
         let serveur = tokio::spawn(async move {
             serveur_go_simule(&mut cote_serveur, boite).await
         });
@@ -632,7 +639,7 @@ mod tests {
         assert!(evts.iter().any(|e| matches!(e, RelayEvent::Delivered { count: 1 })));
 
         // Le contenu a été déchiffré par le moteur (relais aveugle).
-        let msgs = alice.pending_messages(1000);
+        let msgs = alice.pending_messages(t);
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].text, "coucou alice");
         assert_eq!(msgs[0].sender, bob.identity());
